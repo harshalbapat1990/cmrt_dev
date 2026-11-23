@@ -118,15 +118,16 @@ export function useEmissionsCalc({
         }
     }, [projectId]);
 
-    const getCalcConfig = (tableKey: UploadKey): CalcConfig | null => {
+    const getCalcConfig = useCallback((tableKey: UploadKey): CalcConfig | null => {
         const cfg = resolveTableConfig(tableKey, projectId);
         return isCalcConfig(cfg?.calculation) ? cfg.calculation : null;
-    };
+    }, [projectId]);
 
     const computeEmissionsForRow = useCallback(
         async (tableKey: UploadKey, row: DataEntryRow): Promise<Partial<DataEntryRow> | null> => {
-            const calculationRow = tableKey === "electricity" && activeStage === "Recurring" && activePeriod?.period_start_date
-                ? { ...row, year: new Date(activePeriod.period_start_date).getUTCFullYear() }
+            const recurringElectricity = tableKey === "electricity" && activeStage === "Recurring";
+            const calculationRow = recurringElectricity
+                ? Object.fromEntries(Object.entries(row).filter(([key]) => key !== "year")) as DataEntryRow
                 : row;
             if ((tableKey === "asset" || tableKey === "component") && !projectId) {
                 return null;
@@ -152,7 +153,10 @@ export function useEmissionsCalc({
                 construction_end_year: constructionEndDate ?? "",
             };
 
-            if (!hasAllRequired(calculationRow, calcCfg.requiredKeys)) {
+            const requiredKeys = recurringElectricity
+                ? calcCfg.requiredKeys.filter((key) => key !== "year")
+                : calcCfg.requiredKeys;
+            if (!hasAllRequired(calculationRow, requiredKeys)) {
                 return { total_emissions_tco2e: "-", emissions_tco2e: "-" };
             }
 
@@ -225,6 +229,7 @@ export function useEmissionsCalc({
             activeStage,
             activePeriod,
             resolveDatasetRevisionId,
+            getCalcConfig,
         ]
     );
 
@@ -261,12 +266,13 @@ export function useEmissionsCalc({
 
                     if (isElectricityTable(tableKey)) {
                         const updatedRow = { ...r, ...patch };
-                        const extraFields = {
+                        const extraFields: Record<string, unknown> = {
                             ...updatedRow,
                             location_based_tco2e: patch.location_based_tco2e ?? null,
                             market_based_tco2e: patch.market_based_tco2e ?? null,
                         };
                         delete extraFields._fromApi;
+                        if (tableKey === "electricity" && activeStage === "Recurring") delete extraFields.year;
 
                         await ActivityDataService.updateRow(String(r.id), {
                             quantity: Number(updatedRow.quantity_mwh ?? r.quantity ?? 0),
@@ -284,7 +290,7 @@ export function useEmissionsCalc({
                 }
             });
         },
-        [computeEmissionsForRow, refreshOptionTotals]
+        [computeEmissionsForRow, refreshOptionTotals, getCalcConfig, activeStage]
     );
 
     const recalcElectricitySiblings = useCallback(
@@ -310,12 +316,13 @@ export function useEmissionsCalc({
                     const emissionsNum =
                         raw === "-" || raw == null || Number.isNaN(Number(raw)) ? null : Number(raw);
                     const updatedRow = { ...r, ...patch };
-                    const extraFields = {
+                    const extraFields: Record<string, unknown> = {
                         ...updatedRow,
                         location_based_tco2e: patch.location_based_tco2e ?? null,
                         market_based_tco2e: patch.market_based_tco2e ?? null,
                     };
                     delete extraFields._fromApi;
+                    if (tableKey === "electricity" && activeStage === "Recurring") delete extraFields.year;
                     await ActivityDataService.updateRow(String(r.id), {
                         quantity: Number(updatedRow.quantity_mwh ?? r.quantity ?? 0),
                         emissions_tco2e: emissionsNum,
@@ -332,7 +339,7 @@ export function useEmissionsCalc({
                 console.warn("recalcElectricitySiblings: refreshOptionTotals failed", e);
             }
         },
-        [computeEmissionsForRow, refreshOptionTotals],
+        [computeEmissionsForRow, refreshOptionTotals, activeStage],
     );
 
     return {

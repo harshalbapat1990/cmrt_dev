@@ -21,6 +21,7 @@ interface UseDataEntryRowMutationsParams {
     recalcElectricitySiblings: (key: UploadKey, excludeId: string | null, rows: DataEntryRow[], setRows: React.Dispatch<React.SetStateAction<DataEntryRow[]>>) => Promise<void>;
     validateElectricityYear: (key: UploadKey, row: DataEntryRow) => string | null;
     electricityUsesPeriodYear?: boolean;
+    refreshRecurringPeriodRows?: () => Promise<void>;
     validateComponentReplLife: (key: UploadKey, row: DataEntryRow) => string | null;
     handleSaveBoundaryRow: (id: string, key: UploadKey, row: DataEntryRow, setRows: React.Dispatch<React.SetStateAction<DataEntryRow[]>>) => Promise<void>;
     syncComponentQtyToReplacement: (
@@ -50,6 +51,7 @@ export function useDataEntryRowMutations({
     recalcElectricitySiblings,
     validateElectricityYear,
     electricityUsesPeriodYear = false,
+    refreshRecurringPeriodRows = async () => undefined,
     validateComponentReplLife,
     handleSaveBoundaryRow,
     syncComponentQtyToReplacement,
@@ -81,38 +83,48 @@ export function useDataEntryRowMutations({
                         ? true
                         : updatedRow.year !== undefined && updatedRow.year !== null && updatedRow.year !== "";
                     if (updatedRow.emission_source && hasQuantity && yearIsAvailable) {
+                        // Saving the activity row must not depend on whether the
+                        // client-side preview calculation can resolve factors.
                         const calc = await computeEmissionsForRow(tableKey, updatedRow);
-                        if (!calc) return;
                         const nextRow = {
                             ...updatedRow,
-                            ...calc,
-                            location_based_tco2e: calc.location_based_tco2e ?? null,
-                            market_based_tco2e: calc.market_based_tco2e ?? null,
+                            ...(calc ?? {}),
+                            location_based_tco2e: calc?.location_based_tco2e ?? updatedRow.location_based_tco2e ?? null,
+                            market_based_tco2e: calc?.market_based_tco2e ?? updatedRow.market_based_tco2e ?? null,
                             unit_display: String(updatedRow.unit_display ?? "MWh"),
                         };
                         setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...nextRow } : r)));
+                        if (calc?._calculation_error) setErrorForKey(tableKey, String(calc._calculation_error));
                         if (item?._fromApi) {
-                            const raw = nextRow.total_emissions_tco2e ?? nextRow.emissions_tco2e;
-                            const emissionsNum =
-                                raw === "-" || raw === "" || raw == null || Number.isNaN(Number(raw)) ? null : Number(raw);
-                            const extra_fields = {
-                                ...nextRow,
-                                location_based_tco2e: nextRow.location_based_tco2e,
-                                market_based_tco2e: nextRow.market_based_tco2e,
-                                unit_display: String(updatedRow.unit_display ?? "MWh"),
-                            };
+                            const extra_fields: Record<string, unknown> = { ...nextRow };
                             delete extra_fields._fromApi;
-                            await ActivityDataService.updateRow(String(id), {
+                            if (tableKey === "electricity" && electricityUsesPeriodYear) delete extra_fields.year;
+                            const raw = calc?.total_emissions_tco2e ?? calc?.emissions_tco2e;
+                            const emissionsNum = raw == null || raw === "-" || raw === "" || Number.isNaN(Number(raw))
+                                ? undefined
+                                : Number(raw);
+                            const saved = await ActivityDataService.updateRow(String(id), {
                                 quantity: Number(updatedRow["quantity_mwh"]),
-                                emissions_tco2e: emissionsNum,
+                                ...(emissionsNum !== undefined ? { emissions_tco2e: emissionsNum } : {}),
                                 extra_fields,
                             });
+                            const serverExtra = saved?.extra_fields ?? {};
+                            const serverEmission = readServerEmission(saved?.emissions_tco2e);
+                            setRows((prev) => prev.map((r) => r.id === id
+                                ? { ...r, ...serverExtra, ...(serverEmission != null ? {
+                                    emissions_tco2e: serverEmission,
+                                    total_emissions_tco2e: serverEmission,
+                                  } : {}) }
+                                : r));
                             void recalcElectricitySiblings(
                                 tableKey,
                                 String(id),
                                 getRows(tableKey),
                                 (updater) => updateRows(tableKey, updater),
                             );
+                            if (electricityUsesPeriodYear) await refreshRecurringPeriodRows();
+                        } else if (item?._fromBoundary && hasQuantity) {
+                            await handleSaveBoundaryRow(String(id), tableKey, nextRow, setRows);
                         }
                     }
                 } else {
@@ -120,7 +132,9 @@ export function useDataEntryRowMutations({
                     if (item?._fromApi) {
                         const extra_fields = { ...item, [key]: value };
                         delete extra_fields._fromApi;
+                        if (tableKey === "electricity" && electricityUsesPeriodYear) delete extra_fields.year;
                         await ActivityDataService.updateRow(String(id), { extra_fields });
+                        if (electricityUsesPeriodYear && tableKey === "electricity") await refreshRecurringPeriodRows();
                         await refreshOptionTotals();
                     }
                 }
@@ -201,6 +215,7 @@ export function useDataEntryRowMutations({
                             : row));
                     }
                     await refreshOptionTotals();
+                    if (electricityUsesPeriodYear && tableKey === "recurringG3") await refreshRecurringPeriodRows();
                 }
 
                 if (tableKey === "component" && String(key) === "quantity" && item?._fromApi) {
@@ -243,6 +258,7 @@ export function useDataEntryRowMutations({
                         patch.extra_fields = extra_fields;
                     }
                     await ActivityDataService.updateRow(String(id), patch);
+                    if (electricityUsesPeriodYear && tableKey === "recurringG3") await refreshRecurringPeriodRows();
                 }
             }
         };
@@ -316,13 +332,14 @@ export function useDataEntryRowMutations({
                         const raw = calcPatch.total_emissions_tco2e ?? calcPatch.emissions_tco2e;
                         const emissionsNum =
                             raw === "-" || raw == null || Number.isNaN(Number(raw)) ? null : Number(raw);
-                        const extraFields = {
+                        const extraFields: Record<string, unknown> = {
                             ...(item.extra_fields ?? item),
                             ...finalRow,
                             ...calcPatch,
                             unit_display: finalRow.unit_display ?? "MWh",
                         };
                         delete extraFields._fromApi;
+                        if (_tableKey === "electricity" && electricityUsesPeriodYear) delete extraFields.year;
                         await ActivityDataService.updateRow(String(id), {
                             quantity: Number(finalRow.quantity_mwh),
                             emissions_tco2e: emissionsNum,
@@ -338,6 +355,11 @@ export function useDataEntryRowMutations({
                     }
                 }
 
+                if (_tableKey === "electricity" && item?._fromBoundary && finalRow.quantity_mwh != null && finalRow.quantity_mwh !== "") {
+                    await handleSaveBoundaryRow(String(id), _tableKey, finalRow, setRows);
+                    didUpdate = true;
+                }
+
                 const topLevelKeys = new Set(["quantity", "unit_id"]);
                 const hasSaveable = Object.keys(patch).some(
                     (k) => topLevelKeys.has(k) || k === "life" || k === "notes"
@@ -350,6 +372,7 @@ export function useDataEntryRowMutations({
                             if (topLevelKeys.has(k)) apiPatch[k] = v;
                         }
                         apiPatch.extra_fields = buildExtraFields(finalRow, { keepEmissions: true, tableKey: _tableKey });
+                        if (_tableKey === "electricity" && electricityUsesPeriodYear) delete (apiPatch.extra_fields as Record<string, unknown>).year;
                         const saved = await ActivityDataService.updateRow(String(id), apiPatch);
                         if (saved && Object.prototype.hasOwnProperty.call(saved, "emissions_tco2e")) {
                             const serverEmissions = readServerEmission(saved.emissions_tco2e);
@@ -369,6 +392,7 @@ export function useDataEntryRowMutations({
                             ...(finalRow.quantity != null ? { quantity: Number(finalRow.quantity) } : {}),
                             extra_fields: buildExtraFields(finalRow, { keepEmissions: true, tableKey: _tableKey }),
                         };
+                        if (_tableKey === "electricity" && electricityUsesPeriodYear) delete (apiPatch.extra_fields as Record<string, unknown>).year;
                         const saved = await ActivityDataService.updateRow(String(id), apiPatch);
                         if (saved && Object.prototype.hasOwnProperty.call(saved, "emissions_tco2e")) {
                             const serverEmissions = readServerEmission(saved.emissions_tco2e);
@@ -382,7 +406,12 @@ export function useDataEntryRowMutations({
                     }
                 }
 
-                if (didUpdate) await refreshOptionTotals();
+                if (didUpdate) {
+                    await refreshOptionTotals();
+                    if (electricityUsesPeriodYear && (_tableKey === "electricity" || _tableKey === "recurringG3")) {
+                        await refreshRecurringPeriodRows();
+                    }
+                }
 
                 if (_tableKey === "component" && "quantity" in patch && item?._fromApi) {
                     const replRow = getRows("componentRepl").find((row) => row._syncedSourceId === id);
@@ -445,6 +474,9 @@ export function useDataEntryRowMutations({
         await ActivityDataService.deleteRow(deleteTarget.id);
         updateRows(deleteTarget.tableKey, (prev) => prev.filter((row) => row.id !== deleteTarget.id));
         setDeleteTarget(null);
+        if (electricityUsesPeriodYear && (deleteTarget.tableKey === "electricity" || deleteTarget.tableKey === "recurringG3")) {
+            await refreshRecurringPeriodRows();
+        }
         try {
             await refreshOptionTotals();
         } catch (error) {
@@ -458,7 +490,7 @@ export function useDataEntryRowMutations({
                 (updater) => updateRows(deleteTarget.tableKey, updater),
             );
         }
-    }, [deleteTarget, setDeleteTarget, updateRows, getRows, refreshOptionTotals, recalcElectricitySiblings]);
+    }, [deleteTarget, setDeleteTarget, updateRows, getRows, refreshOptionTotals, recalcElectricitySiblings, electricityUsesPeriodYear, refreshRecurringPeriodRows]);
 
 
     return { onCellChange, onRowPatch, doDeleteRow };

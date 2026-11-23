@@ -401,6 +401,32 @@ const ConstructionStage = () => {
         projectId: projectId || null,
     });
 
+    const updateRecurringElectricityRows = useCallback(
+        (rows: React.SetStateAction<DataEntryRow[]>) => updateRows("electricity", rows),
+        [updateRows],
+    );
+    const loadRecurringPeriodRows = useRecurringPeriodRows({
+        activeStageInstance: projectDataReady && activeStage === "Recurring" ? activeStageInstance : null,
+        periodId: selectedConstructionMonth,
+        projectId,
+        reportingBoundaries,
+        apiRowToUiRow,
+        updateRows,
+        updateElectricityRows: updateRecurringElectricityRows,
+    });
+    const refreshRecurringPeriodRows = useCallback(async () => {
+        try {
+            await loadRecurringPeriodRows();
+            setErrorForKey("electricity", null);
+            setErrorForKey("recurringG3", null);
+        } catch (error) {
+            console.warn("Saved recurring data but could not refresh period rows:", error);
+            const message = "Your change was saved, but the period tables could not be refreshed. Refresh the page to retry.";
+            setErrorForKey("electricity", message);
+            setErrorForKey("recurringG3", message);
+        }
+    }, [loadRecurringPeriodRows, setErrorForKey]);
+
     const {
         deleteTarget, setDeleteTarget,
         uploadTarget, setUploadTarget,
@@ -424,7 +450,6 @@ const ConstructionStage = () => {
         operationalLifeYears,
         user,
         fugitiveList,
-        tableRows,
         getRows,
         updateRows,
         setErrorForKey,
@@ -434,6 +459,7 @@ const ConstructionStage = () => {
         getCalcConfig,
         refreshOptionTotals,
         recalcElectricitySiblings,
+        refreshRecurringPeriodRows,
     });
     useConstructionPeriods({
         enabled: projectDataReady,
@@ -442,17 +468,6 @@ const ConstructionStage = () => {
         setPeriods: setConstructionPeriods,
         setSelectedPeriodId: setSelectedConstructionMonth,
     });
-    useRecurringPeriodRows({
-        activeStageInstance: projectDataReady && activeStage === "Recurring" ? activeStageInstance : null,
-        periodId: selectedConstructionMonth,
-        projectId,
-        reportingBoundaries,
-        apiRowToUiRow,
-        updateRows,
-        updateElectricityRows: (rows) => updateRows("electricity", rows),
-    });
-
-
     useConstructionPeriodRows({
         enabled: projectDataReady,
         activeStage,
@@ -1058,10 +1073,10 @@ const ConstructionStage = () => {
                                         const boundary = reportingBoundaries.find((item) => item.stage_or_activity === activity
                                             && item.category.trim().toLowerCase() === "electricity"
                                             && item.source?.trim().toLowerCase() === String(draft.emission_source ?? draft.emissions_source_name ?? "").trim().toLowerCase());
-                                        const year = activePeriod?.period_start_date ? new Date(activePeriod.period_start_date).getUTCFullYear() : undefined;
                                         return handleSaveNewRow({
                                             ...draft,
-                                            ...(tableKey === "electricity" ? { year, ...(boundary ? { reporting_boundary_id: boundary.id } : {}) } : {}),
+                                            stage_or_activity: activity,
+                                            ...(tableKey === "electricity" && boundary ? { reporting_boundary_id: boundary.id } : {}),
                                             extra_fields: { ...(draft.extra_fields ?? {}), stage_or_activity: activity, ...(boundary ? { reporting_boundary_id: boundary.id } : {}) },
                                         }, tableKey);
                                     }}

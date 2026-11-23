@@ -84,7 +84,6 @@ export function createRowUploadOperations({
   const enrichRecurringElectricity = (rows: DataEntryRow[], tableKey: UploadKey, activity?: string) => {
     if (tableKey !== "electricity" || activeStageInstance?.stage !== "RECURRING") return rows;
     if (!activity || !activePeriod?.period_start_date) throw new Error("Select a recurring activity and reporting period before uploading electricity.");
-    const year = new Date(activePeriod.period_start_date).getUTCFullYear();
     return rows.map((row) => {
       const source = String(row.emission_source ?? row.emissions_source_name ?? "").trim().toLowerCase();
       const boundary = reportingBoundaries.find((item) => item.category.trim().toLowerCase() === "electricity"
@@ -92,7 +91,6 @@ export function createRowUploadOperations({
       if (!boundary) throw new Error(`No Electricity reporting boundary matches '${row.emission_source ?? ""}' for ${activity}.`);
       return {
         ...row,
-        year,
         reporting_boundary_id: boundary.id,
         stage_or_activity: activity,
         emissions_category: "Electricity",
@@ -114,7 +112,8 @@ export function createRowUploadOperations({
 
   const validateUpload = (parsedRows: DataEntryRow[], tableKey: UploadKey, activity?: string) => {
     const config = resolveTableConfig(tableKey, projectId);
-    const rules = normalizeRules(config.rules);
+    const recurringElectricity = tableKey === "electricity" && activeStageInstance?.stage === "RECURRING";
+    const rules = normalizeRules(config.rules).filter((rule) => !(recurringElectricity && rule.key === "year"));
     try { return Promise.resolve(validateRows(enrichRecurringElectricity(parsedRows, tableKey, activity), rules)); }
     catch (error) { return Promise.resolve({ validRows: [], errors: [error instanceof Error ? error.message : "Invalid recurring electricity upload."] }); }
   };
@@ -207,6 +206,7 @@ export function createRowUploadOperations({
         delete extraFields.metric_id;
         delete extraFields.quantity;
         delete extraFields.unit_id;
+        if (tableKey === "electricity" && activeStageInstance.stage === "RECURRING") delete extraFields.year;
         return {
           project_id: projectId,
           project_stage_instance_id: activeStageInstance.id,

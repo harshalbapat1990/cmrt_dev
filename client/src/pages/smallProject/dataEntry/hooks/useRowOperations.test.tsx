@@ -3,7 +3,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import ActivityDataService from "@/services/ActivityData.service";
 import type { ActivityDataOut } from "@/services/ActivityData.service";
-import type { DataEntryRow, TableRowMap } from "../dataEntryTypes";
+import type { DataEntryRow } from "../dataEntryTypes";
 import type { UploadKey } from "../stageConstants";
 import { useRowOperations } from "./useRowOperations";
 
@@ -23,7 +23,6 @@ function createParams() {
         operationalLifeYears: 10,
         user: null,
         fugitiveList: [],
-        tableRows: {} as TableRowMap,
         getRows: () => [] as DataEntryRow[],
         updateRows: vi.fn(),
         setErrorForKey: vi.fn(),
@@ -37,6 +36,58 @@ function createParams() {
 }
 
 describe("useRowOperations validation", () => {
+    it("saves recurring Electricity boundaries with period context and no row year", async () => {
+        const params = createParams();
+        params.activeStageInstance = { id: "recurring-stage", stage: "RECURRING" };
+        params.activePeriod = {
+            id: "period-2035",
+            project_id: "project-1",
+            stage_instance_id: "recurring-stage",
+            frequency: "monthly",
+            period_label: "July 2035",
+            period_start_date: "2035-07-01",
+            period_end_date: "2035-07-31",
+            due_date: null,
+            status: "in_progress",
+            submitted_by: null,
+            submitted_at: null,
+            decision_by: null,
+            decision_at: null,
+            rejection_reason: null,
+            reopen_requested_by: null,
+            reopen_requested_at: null,
+            reopen_reason: null,
+            created_on: null,
+            updated_on: null,
+            period_emissions_tco2e: null,
+            previous_period_emissions_tco2e: null,
+            all_periods_emissions_tco2e: null,
+        };
+        const { result } = renderHook(() => useRowOperations(params));
+
+        await act(async () => result.current.handleSaveBoundaryRow(
+            "__BOUNDARY_boundary-1__",
+            "electricity",
+            {
+                emission_source: "Grid Electricity",
+                quantity_mwh: 25,
+                year: 2035,
+                stage_or_activity: "Vehicle fleet",
+                _fromBoundary: true,
+            },
+            vi.fn(),
+        ));
+
+        expect(ActivityDataService.createRow).toHaveBeenCalledWith(expect.objectContaining({
+            ui_table_key: "electricity",
+            submission_period_id: "period-2035",
+            quantity: 25,
+            extra_fields: expect.objectContaining({ stage_or_activity: "Vehicle fleet" }),
+        }));
+        const payload = vi.mocked(ActivityDataService.createRow).mock.calls.at(-1)?.[0];
+        expect(payload?.extra_fields).not.toHaveProperty("year");
+    });
+
     it("refreshes totals after saving a reporting-boundary row", async () => {
         const params = createParams();
         params.activeStageInstance = { id: "recurring-stage", stage: "RECURRING" };

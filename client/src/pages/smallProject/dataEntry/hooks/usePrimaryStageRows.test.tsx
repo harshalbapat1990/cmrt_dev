@@ -30,6 +30,30 @@ describe("usePrimaryStageRows", () => {
         expect(ActivityDataService.fetchRows).not.toHaveBeenCalled();
     });
 
+    it("does not clear shared rows while a recurring stage is active", () => {
+        const setTableRows = vi.fn();
+        const updateRows = vi.fn();
+
+        renderHook(() => usePrimaryStageRows({
+            enabled: true,
+            activeStage: "Recurring",
+            activeSubStage: "Recurring",
+            activeStageInstance: { id: "recurring-stage", stage: "RECURRING" },
+            activeOptionId: "option-1",
+            projectClass: "SMALL",
+            reportingBoundaries: [],
+            updateRows,
+            setTableRows,
+            apiRowToUiRow: (row: { id: string }) => ({ id: row.id }),
+            resolveBoundaryComponentIds: vi.fn(),
+            recalcAndPersistRows: vi.fn(),
+        }));
+
+        expect(setTableRows).not.toHaveBeenCalled();
+        expect(updateRows).not.toHaveBeenCalled();
+        expect(ActivityDataService.fetchRows).not.toHaveBeenCalled();
+    });
+
     it("loads Business Case construction tables for the selected option", async () => {
         vi.mocked(ActivityDataService.fetchRows).mockImplementation(async (_stageId, tableKey) => [{
             id: `${tableKey}-row`,

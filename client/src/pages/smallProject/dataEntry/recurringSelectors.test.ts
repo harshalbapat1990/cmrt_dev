@@ -18,12 +18,14 @@ describe("recurring row selectors", () => {
             { id: "a", reporting_boundary_id: "road" },
             { id: "b", extra_fields: { reporting_boundary_id: "rail" } },
             { id: "c", extra_fields: { stage_or_activity: "Roads" } },
+            { id: "legacy-electricity", extra_fields: { extra_fields: { stage_or_activity: "Roads" } } },
+            { id: "d", stage_or_activity: "Rail" },
             { id: "unknown", reporting_boundary_id: "missing" },
         ];
 
         expect(groupRecurringRowsByActivity(boundaries, rows)).toEqual({
-            Roads: [rows[0], rows[2]],
-            Rail: [rows[1]],
+            Roads: [rows[0], rows[2], rows[3]],
+            Rail: [rows[1], rows[4]],
         });
     });
 });

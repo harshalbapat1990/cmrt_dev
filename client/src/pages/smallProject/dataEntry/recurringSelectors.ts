@@ -27,10 +27,18 @@ export function groupRecurringRowsByActivity(
 }
 
 export function resolveRecurringActivityForRow(row: DataEntryRow, boundaries: ReportingBoundary[]): string | undefined {
-    const boundaryId = row.reporting_boundary_id ?? row.extra_fields?.reporting_boundary_id;
+    const nested = row.extra_fields?.extra_fields;
+    const nestedFields = nested && typeof nested === "object" && !Array.isArray(nested)
+        ? nested as Record<string, unknown>
+        : undefined;
+    const boundaryId = row.reporting_boundary_id
+        ?? row.extra_fields?.reporting_boundary_id
+        ?? nestedFields?.reporting_boundary_id;
     const boundaryActivity = typeof boundaryId === "string"
         ? boundaries.find((boundary) => boundary.id === boundaryId)?.stage_or_activity
         : undefined;
-    const rowActivity = row.extra_fields?.stage_or_activity;
+    const rowActivity = row.stage_or_activity
+        ?? row.extra_fields?.stage_or_activity
+        ?? nestedFields?.stage_or_activity;
     return boundaryActivity ?? (typeof rowActivity === "string" ? rowActivity : undefined);
 }

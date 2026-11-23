@@ -166,7 +166,23 @@ describe("useWorkflowActions period confirmations", () => {
 
         expect(ProjectOptionsService.ensureOptions).toHaveBeenCalledWith("recurring-stage");
         expect(ConstructionPeriodsService.listPeriods).toHaveBeenCalledWith("recurring-stage");
-        expect(params.setConstructionPeriods).toHaveBeenCalledWith([refreshedPeriod]);
+        const updater = vi.mocked(params.setConstructionPeriods).mock.calls[0][0];
+        expect(typeof updater).toBe("function");
+        expect((updater as (previous: ConstructionPeriod[]) => ConstructionPeriod[])([period])).toEqual([refreshedPeriod]);
+    });
+
+    it("keeps the selected reporting period when a refresh response omits it", async () => {
+        vi.mocked(ConstructionPeriodsService.listPeriods).mockResolvedValueOnce([]);
+        const params = createParams();
+        params.activeStage = "Recurring";
+        params.activeStageInstance = { id: "recurring-stage", stage: "RECURRING" };
+        const { result } = renderHook(() => useWorkflowActions(params));
+
+        await act(async () => result.current.refreshOptionTotals());
+
+        const updater = vi.mocked(params.setConstructionPeriods).mock.calls[0][0];
+        expect(typeof updater).toBe("function");
+        expect((updater as (previous: ConstructionPeriod[]) => ConstructionPeriod[])([period])).toEqual([period]);
     });
 
     it("does not submit a reason-required action without a nonblank reason", async () => {

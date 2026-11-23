@@ -61,6 +61,7 @@ async def recalc_electricity_activity_row(
         return None
 
     year_raw = extra.get("year")
+    recurring_period = False
     if base_key == "electricity" and activity_row.submission_period_id:
         stage_result = await db.execute(
             select(ProjectStageInstance.stage).where(
@@ -68,6 +69,7 @@ async def recalc_electricity_activity_row(
             )
         )
         if stage_result.scalar_one_or_none() == ProjectStage.RECURRING:
+            recurring_period = True
             period_result = await db.execute(
                 select(ProjectReportingSubmission.period_start_date).where(
                     ProjectReportingSubmission.id == activity_row.submission_period_id,
@@ -78,7 +80,10 @@ async def recalc_electricity_activity_row(
             if period_start is None:
                 raise ValueError("Recurring electricity requires a valid selected reporting period.")
             year_raw = period_start.year
-            extra["year"] = year_raw
+            # Older rows may contain a year cached in extra_fields. The period
+            # is authoritative for recurring calculations, so remove the legacy
+            # field instead of persisting a derived row-level year.
+            extra.pop("year", None)
     if year_raw is None or year_raw == "":
         return None
     try:
@@ -104,7 +109,6 @@ async def recalc_electricity_activity_row(
     req_kwargs: dict[str, Any] = {
         "project_id": activity_row.project_id,
         "emission_source": source,
-        "year": year,
         "quantity": qty,
         "unit": unit,
         "project_stage_instance_id": activity_row.project_stage_instance_id,
@@ -118,6 +122,10 @@ async def recalc_electricity_activity_row(
             else base_key
         ),
     }
+    if not recurring_period:
+        req_kwargs["year"] = year
+    else:
+        req_kwargs["submission_period_id"] = activity_row.submission_period_id
 
     if base_key == "electricity":
         if project.construction_start_date and project.construction_end_date:

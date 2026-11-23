@@ -49,22 +49,23 @@ export const electricityConfig = (projectId: string) => ({
       active_stage?: string;
       submission_period_id?: string | null;
     }) => {
+      const recurring = ctx.tableKey === "electricity" && ctx.active_stage === "Recurring";
+      if (recurring && !ctx.submission_period_id) return null;
       if (!row.emission_source
-        || row.year === undefined || row.year === null || row.year === ""
+        || (!recurring && (row.year === undefined || row.year === null || row.year === ""))
         || row.quantity_mwh === undefined || row.quantity_mwh === null || row.quantity_mwh === ""
-        || !Number.isFinite(Number(row.year)) || !Number.isFinite(Number(row.quantity_mwh))) return null;
+        || (!recurring && !Number.isFinite(Number(row.year)))
+        || !Number.isFinite(Number(row.quantity_mwh))) return null;
       const basePayload = {
         project_id: ctx.project_id ?? projectId,
         emission_source: row.emission_source,
-        year: Number(row.year),
+        ...(!recurring ? { year: Number(row.year) } : {}),
         quantity: Number(row.quantity_mwh),
         unit: row.unit_display ?? "MWh",
         project_option_id: ctx.project_option_id || null,
         project_stage_instance_id: ctx.project_stage_instance_id ?? null,
         ui_table_key: ctx.tableKey,
-        ...(ctx.active_stage === "Recurring" && ctx.submission_period_id
-          ? { submission_period_id: ctx.submission_period_id }
-          : {}),
+        ...(recurring && ctx.submission_period_id ? { submission_period_id: ctx.submission_period_id } : {}),
       };
       if (ctx.tableKey === "electricity") {
         if (ctx.active_stage === "Recurring") return basePayload;

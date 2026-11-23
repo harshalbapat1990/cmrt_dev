@@ -57,9 +57,13 @@ export function usePrimaryStageRows({
         let cancelled = false;
         void (async () => {
             try {
-                setTableRows((previous) => keepTableRows(previous, ["concreteRegSimplified", "concreteRegDetailed"]));
                 if (!enabled) return;
                 if (activeStage !== "Business case" && activeStage !== "Design") return;
+                // This loader shares the page-wide row store with Construction
+                // and Recurring. Only clear unrelated rows when a primary
+                // stage is actually active; otherwise a rerun of this effect
+                // can blank the Recurring tables after an unrelated update.
+                setTableRows((previous) => keepTableRows(previous, ["concreteRegSimplified", "concreteRegDetailed"]));
                 if (!activeStageInstance || activeOptionId === null) return;
 
                 if (activeSubStage === "Construction") {

@@ -130,8 +130,8 @@ class ElectricityDetailedRequest(BaseModel):
             "'Offsite Renewable Electricity'"
         ),
     )
-    year: int = Field(
-        ..., 
+    year: Optional[int] = Field(
+        None,
         ge=2026, 
         # le=2100, 
         # description="Year of activity (2026–2100)"
@@ -258,19 +258,25 @@ class ElectricityDetailedRequest(BaseModel):
             # object.__setattr__(self, "ops_end_year", 2100)
             object.__setattr__(self, "ops_end_year", 9999)
         # Validate year against construction window (skip when both null — resolved later from project)
-        if self.construction_start_year is not None and self.construction_end_year is not None:
+        if self.construction_start_year is not None and self.construction_end_year is not None and self.year is not None:
             if not (self.construction_start_year <= self.year <= self.construction_end_year):
                 raise ValueError(
                     f"year {self.year} is outside the construction window "
                     f"{self.construction_start_year}–{self.construction_end_year}."
                 )
         # Validate year against operations window (skip when both null — resolved later from project)
-        if self.ops_start_year is not None and self.ops_end_year is not None:
+        if self.ops_start_year is not None and self.ops_end_year is not None and self.year is not None:
             if not (self.ops_start_year <= self.year <= self.ops_end_year):
                 raise ValueError(
                     f"year {self.year} is outside the operations window "
                     f"{self.ops_start_year}–{self.ops_end_year}."
                 )
+        if self.year is None and (
+            self.ui_table_key != "electricity"
+            or self.submission_period_id is None
+            or self.project_stage_instance_id is None
+        ):
+            raise ValueError("A year is required unless a recurring reporting period and stage are supplied.")
 
     model_config = {
         "json_schema_extra": {
@@ -469,6 +475,8 @@ class ElectricityDetailedCalculator:
                 if period_start is None:
                     raise ValueError("The selected recurring reporting period is invalid for this stage.")
                 calculation_year = period_start.year
+        if calculation_year is None:
+            raise ValueError("The year could not be resolved from the selected recurring reporting period.")
 
         dataset_revision_id: Optional[UUID] = None
 
@@ -501,7 +509,7 @@ class ElectricityDetailedCalculator:
 
         # Total Grid + Offsite MWh for the year — SUMIFS resolved from activity_data.
         # Only needed for Grid Electricity (mb_mult = 1); skip the query otherwise.
-        if mb_mult != 0 and request.project_stage_instance_id and request.project_option_id:
+        if mb_mult != 0 and request.project_stage_instance_id and (request.project_option_id or request.submission_period_id):
             # print(f"DEBUG: Fetching SUMIFS total for project_stage_instance_id={request.project_stage_instance_id}, project_option_id={request.project_option_id}, year={request.year}, project_id={request.project_id}")
             total_yr_mwh: float = await self._fetch_sumifs_from_activity_data(
                 db,
@@ -509,6 +517,7 @@ class ElectricityDetailedCalculator:
                 project_option_id=request.project_option_id,
                 year=calculation_year,
                 project_id=request.project_id,
+                submission_period_id=request.submission_period_id,
             )
             if total_yr_mwh == 0:
                 # print("DEBUG: SUMIFS query returned 0 total MWh for the year; using single-row quantity for total_yr_mwh.")
@@ -589,10 +598,11 @@ class ElectricityDetailedCalculator:
         self,
         db: AsyncSession,
         project_stage_instance_id: UUID,
-        project_option_id: UUID,
+        project_option_id: Optional[UUID],
         year: int,
         project_id: Optional[UUID] = None,
         ui_table_key: str = "electricity",
+        submission_period_id: Optional[UUID] = None,
     ) -> float:
         """
         Replicates the Excel SUMIFS:
@@ -625,7 +635,7 @@ class ElectricityDetailedCalculator:
             FROM activity_data ad
             WHERE
                 ad.project_stage_instance_id = CAST(:instance_id AS uuid)
-                AND ad.project_option_id = CAST(:option_id AS uuid)
+                AND ad.project_option_id IS NOT DISTINCT FROM CAST(:option_id AS uuid)
                 AND (
                     ad.ui_table_key = :ui_table_key
                     OR (
@@ -633,7 +643,10 @@ class ElectricityDetailedCalculator:
                         AND ad.ui_table_key LIKE 'electricity-mitigation%'
                     )
                 )
-                AND (ad.extra_fields->>'year')::int = :year
+                AND (
+                    (CAST(:submission_period_id AS uuid) IS NOT NULL AND ad.submission_period_id = CAST(:submission_period_id AS uuid))
+                    OR (CAST(:submission_period_id AS uuid) IS NULL AND (ad.extra_fields->>'year')::int = :year)
+                )
                 AND ad.extra_fields->>'emission_source' IN (
                     'Grid Electricity',
                     'Offsite Renewable Electricity'
@@ -643,6 +656,7 @@ class ElectricityDetailedCalculator:
             "instance_id": str(project_stage_instance_id),
             "option_id": str(project_option_id),
             "year": year,
+            "submission_period_id": str(submission_period_id) if submission_period_id else None,
             "ui_table_key": str(ui_table_key),
         }
         if project_id is not None:

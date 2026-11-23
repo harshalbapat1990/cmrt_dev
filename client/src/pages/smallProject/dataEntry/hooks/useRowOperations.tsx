@@ -19,7 +19,6 @@ import type {
     FugitiveOption,
     ReportingBoundary,
     StageInstance,
-    TableRowMap,
 } from "../dataEntryTypes";
 import type { CalcConfig } from "../useEmissionsCalc";
 import { useDataEntryRowMutations } from "./useDataEntryRowMutations";
@@ -50,7 +49,6 @@ interface UseRowOperationsParams {
     operationalLifeYears: number | null;
     user: MeProfile | null;
     fugitiveList: FugitiveOption[];
-    tableRows: TableRowMap;
     getRows: (key: UploadKey) => DataEntryRow[];
     updateRows: (key: UploadKey, updater: DataEntryRow[] | ((prev: DataEntryRow[]) => DataEntryRow[])) => void;
     setErrorForKey: (key: UploadKey, error: string | null) => void;
@@ -65,6 +63,7 @@ interface UseRowOperationsParams {
         rows: DataEntryRow[],
         setRows: React.Dispatch<React.SetStateAction<DataEntryRow[]>>,
     ) => Promise<void>;
+    refreshRecurringPeriodRows?: () => Promise<void>;
 }
 
 export function useRowOperations({
@@ -79,7 +78,6 @@ export function useRowOperations({
     operationalLifeYears,
     user,
     fugitiveList,
-    tableRows,
     getRows,
     updateRows,
     setErrorForKey,
@@ -89,6 +87,7 @@ export function useRowOperations({
     getCalcConfig,
     refreshOptionTotals,
     recalcElectricitySiblings,
+    refreshRecurringPeriodRows = async () => undefined,
 }: UseRowOperationsParams) {
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; tableKey: UploadKey } | null>(null);
     const [uploadTarget, setUploadTarget] = useState<UploadKey | null>(null);
@@ -178,9 +177,12 @@ export function useRowOperations({
             try {
                 let metricId: string | null = null;
                 let unit_id: string | null = finalRow.unit_id ?? null;
-                const quantity = tableKey === "electricity"
+                const quantityValue = tableKey === "electricity"
                     ? finalRow.quantity_mwh ?? finalRow.quantity
                     : finalRow.quantity;
+                const quantity = typeof quantityValue === "number" || typeof quantityValue === "string"
+                    ? quantityValue
+                    : null;
 
                 if (tableKey === "refurbishment") {
                     unit_id = null;
@@ -206,6 +208,9 @@ export function useRowOperations({
                     emissions_tco2e: finalEmissionsNum,
                     total_emissions_tco2e: finalEmissionsNum,
                 };
+                if (tableKey === "electricity" && activeStageInstance.stage === "RECURRING") {
+                    delete extra_fields.year;
+                }
                 delete extra_fields._fromBoundary;
                 delete extra_fields.id;
 
@@ -226,6 +231,9 @@ export function useRowOperations({
 
                 const savedUiRow = apiRowToUiRow(saved);
                 setRows((prev) => prev.map((r) => (r.id === rowId ? savedUiRow : r)));
+                if (activeStageInstance.stage === "RECURRING" && (tableKey === "electricity" || tableKey === "recurringG3")) {
+                    await refreshRecurringPeriodRows();
+                }
 
                 if (tableKey === "component") {
                     try {
@@ -281,7 +289,7 @@ export function useRowOperations({
                 console.warn("Failed to save boundary row:", tableKey, e);
             }
         },
-        [activeStageInstance, projectId, activeOptionId, activePeriod, resolveMetricId, computeEmissionsForRow, apiRowToUiRow, updateRows, refreshOptionTotals]
+        [activeStageInstance, projectId, activeOptionId, activePeriod, resolveMetricId, computeEmissionsForRow, apiRowToUiRow, updateRows, refreshOptionTotals, refreshRecurringPeriodRows]
     );
 
     const syncComponentQtyToReplacement = useCallback(
@@ -307,7 +315,7 @@ export function useRowOperations({
             });
             await refreshOptionTotals();
         },
-        [tableRows, computeEmissionsForRow, getRows, updateRows, refreshOptionTotals]
+        [computeEmissionsForRow, getRows, updateRows, refreshOptionTotals]
     );
 
     const { onCellChange, onRowPatch, doDeleteRow } = useDataEntryRowMutations({
@@ -323,6 +331,7 @@ export function useRowOperations({
         recalcElectricitySiblings,
         validateElectricityYear,
         electricityUsesPeriodYear: activeStageInstance?.stage === "RECURRING",
+        refreshRecurringPeriodRows,
         validateComponentReplLife,
         handleSaveBoundaryRow,
         syncComponentQtyToReplacement,
@@ -361,8 +370,9 @@ export function useRowOperations({
             validateComponentReplLife,
             validateElectricityYear,
             recalcElectricitySiblings,
+            refreshRecurringPeriodRows,
         }),
-        [activeStageInstance, projectId, activeOptionId, activePeriod, user, getRows, updateRows, setErrorForKey, resolveMetricId, apiRowToUiRow, computeEmissionsForRow, refreshOptionTotals, validateComponentReplLife, validateElectricityYear, recalcElectricitySiblings],
+        [activeStageInstance, projectId, activeOptionId, activePeriod, user, getRows, updateRows, setErrorForKey, resolveMetricId, apiRowToUiRow, computeEmissionsForRow, refreshOptionTotals, validateComponentReplLife, validateElectricityYear, recalcElectricitySiblings, refreshRecurringPeriodRows],
     );
 
     return {

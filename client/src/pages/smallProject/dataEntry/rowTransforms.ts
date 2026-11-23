@@ -7,14 +7,31 @@ import type { DataEntryRow, LookupChoice } from "./dataEntryTypes";
 export const GRADE2_IDS = [2];
 export const GRADE34_IDS = [3, 4];
 
+/** Flatten legacy payloads that accidentally nested an extra_fields object. */
+export const flattenExtraFields = (value: Record<string, unknown>): Record<string, unknown> => {
+    let flattened = { ...value };
+    while (flattened.extra_fields && typeof flattened.extra_fields === "object" && !Array.isArray(flattened.extra_fields)) {
+        const nested = flattened.extra_fields as Record<string, unknown>;
+        delete flattened.extra_fields;
+        flattened = { ...nested, ...flattened };
+    }
+    return flattened;
+};
+
+const hasRecurringActivityMetadata = (tableKey: string): boolean =>
+    isElectricityTable(tableKey) || tableKey === "recurringG3";
+
 export const apiRowToUiRow = (apiRow: ActivityDataOut): DataEntryRow => {
-    const extra = apiRow.extra_fields ?? {};
+    const rawExtra = apiRow.extra_fields ?? {};
+    const extra = hasRecurringActivityMetadata(apiRow.ui_table_key ?? "")
+        ? flattenExtraFields(rawExtra)
+        : rawExtra;
     // ActivityData API responses enrich this field from emissions_results.
     // Do not revive a potentially stale emissions value from extra_fields.
     const emRaw = apiRow.emissions_tco2e ?? null;
     const em =
         emRaw !== null && emRaw !== "" && emRaw !== "-" ? Number(emRaw) : null;
-    return {
+    const row = {
         _fromApi: true,
         extra_fields: extra,
         ...extra,
@@ -29,6 +46,7 @@ export const apiRowToUiRow = (apiRow: ActivityDataOut): DataEntryRow => {
         location_based_tco2e: extra.location_based_tco2e ?? null,
         market_based_tco2e: extra.market_based_tco2e ?? null,
     };
+    return row;
 };
 
 export const buildExtraFields = (
@@ -37,7 +55,9 @@ export const buildExtraFields = (
 ): Record<string, unknown> => {
     const keepEmissions = !!opts?.keepEmissions;
     const tableKey = opts?.tableKey;
-    const ef: Record<string, unknown> = { ...row };
+    const ef: Record<string, unknown> = hasRecurringActivityMetadata(tableKey ?? "")
+        ? flattenExtraFields(row)
+        : { ...row };
     delete ef._fromApi;
     delete ef.id;
     delete ef.metric_id;

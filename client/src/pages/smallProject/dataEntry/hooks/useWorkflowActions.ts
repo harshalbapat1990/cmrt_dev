@@ -59,12 +59,24 @@ export function useWorkflowActions({
         if (activeStage === "Construction" || activeStage === "Recurring") {
             try {
                 const periods = await ConstructionPeriodsService.listPeriods(activeStageInstance.id);
-                setConstructionPeriods(Array.isArray(periods) ? periods : []);
+                const refreshedPeriods = Array.isArray(periods) ? periods : [];
+                setConstructionPeriods((previousPeriods) => {
+                    if (!activePeriod || refreshedPeriods.some((period) => period.id === activePeriod.id)) {
+                        return refreshedPeriods;
+                    }
+
+                    // A partial/stale refresh must not make the selected period
+                    // disappear from Data Entry and unmount all of its tables.
+                    const selectedPeriod = previousPeriods.find((period) => period.id === activePeriod.id) ?? activePeriod;
+                    return [...refreshedPeriods, selectedPeriod].sort((left, right) =>
+                        left.period_start_date.localeCompare(right.period_start_date),
+                    );
+                });
             } catch (e) {
                 console.warn("Failed to refresh reporting periods", e);
             }
         }
-    }, [activeStageInstance, activeStage, setProjectOptions, setConstructionPeriods]);
+    }, [activeStageInstance, activeStage, activePeriod, setProjectOptions, setConstructionPeriods]);
 
     const refreshConstructionPeriods = useCallback(async (): Promise<ConstructionPeriod[]> => {
         if (!activeStageInstance) return [];

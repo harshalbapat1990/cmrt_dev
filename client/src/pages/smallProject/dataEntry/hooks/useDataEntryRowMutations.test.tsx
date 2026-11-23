@@ -122,6 +122,7 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
       _fromApi: true,
     };
     const setRows = vi.fn();
+    const refreshRecurringPeriodRows = vi.fn(async () => undefined);
     const computeEmissionsForRow = vi.fn(async () => ({
       total_emissions_tco2e: 12.5,
       location_based_tco2e: 12.5,
@@ -142,6 +143,7 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
       recalcElectricitySiblings: async () => undefined,
       validateElectricityYear: () => null,
       electricityUsesPeriodYear: true,
+      refreshRecurringPeriodRows,
       validateComponentReplLife: () => null,
       handleSaveBoundaryRow: async () => undefined,
       syncComponentQtyToReplacement: async () => undefined,
@@ -164,6 +166,54 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
       quantity: 25,
       emissions_tco2e: 12.5,
     }));
+    expect(refreshRecurringPeriodRows).toHaveBeenCalledOnce();
+  });
+
+  it("persists recurring electricity quantity when the client calculation is unavailable", async () => {
+    const row: DataEntryRow = {
+      id: "electricity-boundary",
+      emission_source: "Grid Electricity",
+      quantity_mwh: null,
+      reporting_boundary_id: "boundary-1",
+      _fromBoundary: true,
+    };
+    const setRows = vi.fn();
+    const handleSaveBoundaryRow = vi.fn(async () => undefined);
+    const computeEmissionsForRow = vi.fn(async () => null);
+    const { result } = renderHook(() => useDataEntryRowMutations({
+      projectId: "project-1",
+      user: null,
+      fugitiveList: [],
+      getRows: () => [row],
+      updateRows: vi.fn(),
+      setErrorForKey: vi.fn(),
+      getCalcConfig: () => null,
+      computeEmissionsForRow,
+      refreshOptionTotals: vi.fn(async () => undefined),
+      recalcElectricitySiblings: async () => undefined,
+      validateElectricityYear: () => null,
+      electricityUsesPeriodYear: true,
+      validateComponentReplLife: () => null,
+      handleSaveBoundaryRow,
+      syncComponentQtyToReplacement: async () => undefined,
+      deleteTarget: null,
+      setDeleteTarget: vi.fn(),
+    }));
+
+    await act(async () => result.current.onCellChange("electricity", setRows)({
+      id: row.id,
+      key: "quantity_mwh",
+      value: 25,
+      item: row,
+    }));
+
+    expect(computeEmissionsForRow).toHaveBeenCalledOnce();
+    expect(handleSaveBoundaryRow).toHaveBeenCalledWith(
+      row.id,
+      "electricity",
+      expect.objectContaining({ quantity_mwh: 25 }),
+      setRows,
+    );
   });
 
   it("deletes the linked replacement row before removing the component", async () => {

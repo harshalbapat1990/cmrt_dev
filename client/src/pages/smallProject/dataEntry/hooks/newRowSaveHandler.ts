@@ -8,6 +8,7 @@ import type { ConstructionPeriod } from "@/services/ConstructionPeriods.service"
 import type { MeProfile } from "@/context/UserContext";
 import type { ActivityDataOut } from "@/services/ActivityData.service";
 import type { DataEntryRow, StageInstance } from "../dataEntryTypes";
+import { flattenExtraFields } from "../rowTransforms";
 import { saveSimplifiedConcreteMixRow } from "./saveSimplifiedConcreteMixRow";
 
 interface NewRowSaveParams {
@@ -26,6 +27,7 @@ interface NewRowSaveParams {
   validateComponentReplLife: (tableKey: UploadKey, row: DataEntryRow) => string | null;
   validateElectricityYear: (tableKey: UploadKey, row: DataEntryRow) => string | null;
   recalcElectricitySiblings: (tableKey: UploadKey, excludeId: string | null, rows: DataEntryRow[], setRows: React.Dispatch<React.SetStateAction<DataEntryRow[]>>) => Promise<void>;
+  refreshRecurringPeriodRows?: () => Promise<void>;
 }
 
 export function createNewRowSaveHandler({
@@ -44,6 +46,7 @@ export function createNewRowSaveHandler({
   validateComponentReplLife,
   validateElectricityYear,
   recalcElectricitySiblings,
+  refreshRecurringPeriodRows = async () => undefined,
 }: NewRowSaveParams) {
   return async (draft: DataEntryRow, tableKey: UploadKey | "users"): Promise<boolean> => {
         if (tableKey === "users") return true;
@@ -98,7 +101,11 @@ export function createNewRowSaveHandler({
 
             try {
                 let metricId: string | null = null;
-                let extra_fields: Record<string, unknown> = { ...draft };
+                const recurringActivityRow = activeStageInstance.stage === "RECURRING"
+                    && (tableKey === "electricity" || tableKey === "recurringG3");
+                let extra_fields: Record<string, unknown> = (isElectricityTable(tableKey) || recurringActivityRow)
+                    ? flattenExtraFields(draft)
+                    : { ...draft };
                 let quantity = draft.quantity;
                 let unit_id = draft.unit_id ?? null;
 
@@ -108,6 +115,9 @@ export function createNewRowSaveHandler({
                     unit_id = null;
                     metricId = null;
                     extra_fields = { ...extra_fields, unit_display: draft.unit_display ?? "MWh" };
+                    if (tableKey === "electricity" && activeStageInstance?.stage === "RECURRING") {
+                        delete extra_fields.year;
+                    }
                 } else if (tableKey === "useB1G2") {
                     unit_id = null;
                     const gasesCategoryId = await requireGasesCategoryId();
@@ -185,8 +195,11 @@ export function createNewRowSaveHandler({
 
                 const apiRow = isElectricityTable(tableKey)
                     ? {
+                          extra_fields: saved.extra_fields ?? {},
                           _fromApi: true,
                           ...(saved.extra_fields ?? {}),
+                          stage_or_activity:
+                              saved.extra_fields?.stage_or_activity ?? draft.stage_or_activity ?? draft.extra_fields?.stage_or_activity,
                           id: saved.id,
                           metric_id: saved.metric_id,
                           quantity: saved.quantity,
@@ -264,6 +277,9 @@ export function createNewRowSaveHandler({
                 }
 
                 setErrorForKey(tableKey, null);
+                if (activeStageInstance.stage === "RECURRING" && (tableKey === "electricity" || tableKey === "recurringG3")) {
+                    await refreshRecurringPeriodRows();
+                }
                 await refreshOptionTotals();
                 if (isElectricityTable(tableKey) && existingElectricitySiblings.length > 0) {
                     void recalcElectricitySiblings(

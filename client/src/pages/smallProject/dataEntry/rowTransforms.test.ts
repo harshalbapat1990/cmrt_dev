@@ -46,4 +46,34 @@ describe("activity row transforms", () => {
       custom_field: "value",
     });
   });
+
+  it("flattens legacy nested recurring electricity metadata when loading and saving", () => {
+    const row = apiRowToUiRow({
+      id: "electricity-legacy",
+      project_id: "project-1",
+      project_stage_instance_id: "stage-1",
+      ui_table_key: "electricity",
+      quantity: 100,
+      extra_fields: {
+        emission_source: "Grid Electricity",
+        extra_fields: { stage_or_activity: "Temporary sites / camps" },
+      },
+    } satisfies ActivityDataOut);
+
+    expect(row).toMatchObject({
+      stage_or_activity: "Temporary sites / camps",
+      extra_fields: {
+        stage_or_activity: "Temporary sites / camps",
+        emission_source: "Grid Electricity",
+      },
+    });
+    expect(row.extra_fields).not.toHaveProperty("extra_fields");
+    expect(buildExtraFields({
+      ...row,
+      extra_fields: { extra_fields: { stage_or_activity: "Temporary sites / camps" }, quantity_mwh: 100 },
+    }, { tableKey: "electricity" })).toMatchObject({
+      stage_or_activity: "Temporary sites / camps",
+      quantity_mwh: 100,
+    });
+  });
 });
