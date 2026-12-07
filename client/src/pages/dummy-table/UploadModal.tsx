@@ -7,6 +7,8 @@ export type UploadModalProps<T> = {
     validateRows: (rows: T[]) => Promise<{ validRows: T[]; errors: string[] }>;
     onSuccess: (rows: T[]) => Promise<void> | void;
     title?: string;
+    /** Context supplied by legacy data-entry upload callers. */
+    projectClass?: string | null;
     maxSizeMB?: number;
     accept?: string;
 };
