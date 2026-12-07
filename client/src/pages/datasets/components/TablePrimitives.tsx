@@ -31,8 +31,8 @@ export function InlineSelect({ value, options, onChange, placeholder, disabled, 
   );
 }
 
-export function InlineInput({ value, onChange, type, placeholder }: {
-  value: string; onChange: (v: string) => void; type?: string; placeholder?: string;
+export function InlineInput({ value, onChange, type, placeholder, list }: {
+  value: string; onChange: (v: string) => void; type?: string; placeholder?: string; list?: string;
 }) {
   return (
     <input
@@ -40,6 +40,7 @@ export function InlineInput({ value, onChange, type, placeholder }: {
       value={value}
       onChange={e => onChange(e.target.value)}
       placeholder={placeholder}
+      list={list}
       className="w-full min-w-0 rounded border border-primary px-1 py-0.5 text-xs focus:outline-none"
     />
   );

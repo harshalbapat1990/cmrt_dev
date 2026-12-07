@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, func, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -15,6 +15,9 @@ from models.jurisdictions import Jurisdiction
 from models.lifecycle_modules import LifecycleModule
 from models.metric_types import MetricType
 from models.units import Unit
+from models.dataset_revisions import DatasetRevision
+from models.project import Project
+from models.organisation_dataset_taxonomy import OrganisationDatasetTaxonomy
 from schemas.background_grade_metrics import (
     BackgroundGradeMetricCreate,
     BackgroundGradeMetricUpdate,
@@ -25,21 +28,46 @@ ESC = aliased(EmissionsCategoryRecord, name="esc")
 
 
 def _joined_query():
-    return (
+    taxonomy_org_id = case(
+        (DatasetRevision.scope_type == "ORG", DatasetRevision.scope_id),
+        (DatasetRevision.scope_type == "PROJECT", Project.proponent_org_id),
+        else_=None,
+    )
+    category_override = select(OrganisationDatasetTaxonomy.name).where(
+        OrganisationDatasetTaxonomy.organisation_id == taxonomy_org_id,
+        OrganisationDatasetTaxonomy.grade_id == BackgroundGradeMetric.grade_id,
+        OrganisationDatasetTaxonomy.kind == "category",
+        OrganisationDatasetTaxonomy.master_entry_id == EC.id,
+    ).limit(1).scalar_subquery()
+    subcategory_override = select(OrganisationDatasetTaxonomy.name).where(
+        OrganisationDatasetTaxonomy.organisation_id == taxonomy_org_id,
+        OrganisationDatasetTaxonomy.grade_id == BackgroundGradeMetric.grade_id,
+        OrganisationDatasetTaxonomy.kind == "subcategory",
+        OrganisationDatasetTaxonomy.master_entry_id == ESC.id,
+    ).limit(1).scalar_subquery()
+    source_override = select(OrganisationDatasetTaxonomy.name).where(
+        OrganisationDatasetTaxonomy.organisation_id == taxonomy_org_id,
+        OrganisationDatasetTaxonomy.grade_id == BackgroundGradeMetric.grade_id,
+        OrganisationDatasetTaxonomy.kind == "source",
+        OrganisationDatasetTaxonomy.master_name == BackgroundGradeMetric.emissions_source,
+        OrganisationDatasetTaxonomy.parent_id == BackgroundGradeMetric.emissions_subcategory_id,
+    ).limit(1).scalar_subquery()
+    query = (
         select(
             BackgroundGradeMetric,
             GradeDefinition.name.label("grade_name"),
             Jurisdiction.name.label("jurisdiction_name"),
             BenchmarkMastertype.name.label("mastertype_name"),
             BenchmarkTypecast.name.label("typecast_name"),
-            EC.name.label("emissions_category"),
-            ESC.name.label("emissions_subcategory"),
+            func.coalesce(category_override, EC.name).label("emissions_category"),
+            func.coalesce(subcategory_override, ESC.name).label("emissions_subcategory"),
             LifecycleModule.name.label("lifecycle_module_name"),
             GhgScope.name.label("ghg_scope_name"),
             MetricType.code.label("metric_type_code"),
             MetricType.name.label("metric_type_name"),
             Unit.code.label("unit_code"),
             Unit.label.label("unit_label"),
+            func.coalesce(source_override, BackgroundGradeMetric.emissions_source).label("emissions_source"),
         )
         .outerjoin(GradeDefinition, GradeDefinition.id == BackgroundGradeMetric.grade_id)
         .outerjoin(Jurisdiction, Jurisdiction.id == BackgroundGradeMetric.jurisdiction_id)
@@ -47,11 +75,14 @@ def _joined_query():
         .outerjoin(BenchmarkTypecast, BenchmarkTypecast.id == BackgroundGradeMetric.typecast_id)
         .outerjoin(EC, EC.id == BackgroundGradeMetric.emissions_category_id)
         .outerjoin(ESC, ESC.id == BackgroundGradeMetric.emissions_subcategory_id)
+        .outerjoin(DatasetRevision, DatasetRevision.id == BackgroundGradeMetric.dataset_revision_id)
+        .outerjoin(Project, (Project.id == DatasetRevision.scope_id) & (DatasetRevision.scope_type == "PROJECT"))
         .outerjoin(LifecycleModule, LifecycleModule.code == BackgroundGradeMetric.lifecycle_module_code)
         .outerjoin(GhgScope, GhgScope.id == BackgroundGradeMetric.ghg_scope_id)
         .outerjoin(MetricType, MetricType.id == BackgroundGradeMetric.metric_type_id)
         .outerjoin(Unit, Unit.id == BackgroundGradeMetric.unit_id)
     )
+    return query
 
 
 def _row_to_dict(row) -> Dict[str, Any]:
@@ -65,7 +96,7 @@ def _row_to_dict(row) -> Dict[str, Any]:
         "typecast_id": bgm.typecast_id,
         "emissions_category_id": bgm.emissions_category_id,
         "emissions_subcategory_id": bgm.emissions_subcategory_id,
-        "emissions_source": bgm.emissions_source,
+        "emissions_source": row.emissions_source,
         "lifecycle_module_code": bgm.lifecycle_module_code,
         "ghg_scope_id": bgm.ghg_scope_id,
         "metric_type_id": bgm.metric_type_id,
@@ -279,11 +310,42 @@ async def list_background_grade_metrics(
     if emissions_subcategory_id is not None:
         q = q.where(BackgroundGradeMetric.emissions_subcategory_id == emissions_subcategory_id)
     if emissions_categories:
-        q = q.where(EC.name.in_(emissions_categories))
+        category_override = select(OrganisationDatasetTaxonomy.name).where(
+            OrganisationDatasetTaxonomy.organisation_id == case(
+                (DatasetRevision.scope_type == "ORG", DatasetRevision.scope_id),
+                (DatasetRevision.scope_type == "PROJECT", Project.proponent_org_id),
+                else_=None,
+            ),
+            OrganisationDatasetTaxonomy.grade_id == BackgroundGradeMetric.grade_id,
+            OrganisationDatasetTaxonomy.kind == "category",
+            OrganisationDatasetTaxonomy.master_entry_id == EC.id,
+        ).limit(1).scalar_subquery()
+        q = q.where(func.coalesce(category_override, EC.name).in_(emissions_categories))
     if emissions_subcategories:
-        q = q.where(ESC.name.in_(emissions_subcategories))
+        subcategory_override = select(OrganisationDatasetTaxonomy.name).where(
+            OrganisationDatasetTaxonomy.organisation_id == case(
+                (DatasetRevision.scope_type == "ORG", DatasetRevision.scope_id),
+                (DatasetRevision.scope_type == "PROJECT", Project.proponent_org_id),
+                else_=None,
+            ),
+            OrganisationDatasetTaxonomy.grade_id == BackgroundGradeMetric.grade_id,
+            OrganisationDatasetTaxonomy.kind == "subcategory",
+            OrganisationDatasetTaxonomy.master_entry_id == ESC.id,
+        ).limit(1).scalar_subquery()
+        q = q.where(func.coalesce(subcategory_override, ESC.name).in_(emissions_subcategories))
     if emissions_source:
-        q = q.where(BackgroundGradeMetric.emissions_source.ilike(f"%{emissions_source}%"))
+        source_override = select(OrganisationDatasetTaxonomy.name).where(
+            OrganisationDatasetTaxonomy.organisation_id == case(
+                (DatasetRevision.scope_type == "ORG", DatasetRevision.scope_id),
+                (DatasetRevision.scope_type == "PROJECT", Project.proponent_org_id),
+                else_=None,
+            ),
+            OrganisationDatasetTaxonomy.grade_id == BackgroundGradeMetric.grade_id,
+            OrganisationDatasetTaxonomy.kind == "source",
+            OrganisationDatasetTaxonomy.master_name == BackgroundGradeMetric.emissions_source,
+            OrganisationDatasetTaxonomy.parent_id == BackgroundGradeMetric.emissions_subcategory_id,
+        ).limit(1).scalar_subquery()
+        q = q.where(func.coalesce(source_override, BackgroundGradeMetric.emissions_source).ilike(f"%{emissions_source}%"))
     if lifecycle_module_code is not None:
         q = q.where(BackgroundGradeMetric.lifecycle_module_code == lifecycle_module_code)
     if unit_codes:

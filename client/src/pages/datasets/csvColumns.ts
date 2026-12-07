@@ -259,6 +259,11 @@ export const GRADE1_COLS: CsvColumn[] = [
   { key: '_low_id',       label: 'low_id' },
   { key: '_mid_id',       label: 'mid_id' },
   { key: '_high_id',      label: 'high_id' },
+  { key: '_unit_id',      label: '_unit_id' },
+  { key: '_metric_type_id', label: '_metric_type_id' },
+  { key: '_mastertype_id', label: '_mastertype_id' },
+  { key: '_typecast_id',  label: '_typecast_id' },
+  { key: '_jurisdiction_id', label: '_jurisdiction_id' },
 ];
 
 // Grade 2
@@ -277,6 +282,10 @@ export const GRADE2_COLS: CsvColumn[] = [
   { key: '_a1a3_id',           label: 'a1a3_id' },
   { key: '_a4_id',             label: 'a4_id' },
   { key: '_a5_id',             label: 'a5_id' },
+  { key: '_unit_id',           label: '_unit_id' },
+  { key: '_cat_id',            label: '_cat_id' },
+  { key: '_subcat_id',         label: '_subcat_id' },
+  { key: '_jurisdiction_id',   label: '_jurisdiction_id' },
 ];
 
 // Grade 3/4
@@ -295,10 +304,16 @@ export const GRADE34_COLS: CsvColumn[] = [
   { key: '_s1_id',             label: 's1_id' },
   { key: '_s2_id',             label: 's2_id' },
   { key: '_s3_id',             label: 's3_id' },
+  { key: '_unit_id',           label: '_unit_id' },
+  { key: '_cat_id',            label: '_cat_id' },
+  { key: '_subcat_id',         label: '_subcat_id' },
+  { key: '_jurisdiction_id',   label: '_jurisdiction_id' },
 ];
 
 // Default concrete mix designs (Business-as-usual Assumptions)
 export const CONCRETE_MIX_DESIGN_COLS: CsvColumn[] = [
+  { key: 'id',                  label: 'id' },
+  { key: 'component_code',      label: 'Component Code' },
   { key: 'component_label',     label: 'Component' },
   { key: 'strength_20_kg_m3',   label: '20 MPa (kg/m3)' },
   { key: 'strength_25_kg_m3',   label: '25 MPa (kg/m3)' },

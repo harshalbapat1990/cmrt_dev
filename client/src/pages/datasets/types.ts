@@ -549,6 +549,7 @@ export interface BgmEditCtx {
   ecOpts: NamedOption[];
   bgmCategoryOpts?: NamedOption[];
   bgmSubcategoryOpts?: NamedOption[];
+  bgmSourceOpts?: NamedOption[];
   bgmCategoriesLoading?: boolean;
   bgmCategoryError?: string;
   bgmSubcategoriesLoading?: boolean;
@@ -567,6 +568,7 @@ export interface BgmEditCtx {
   onAddField: (f: string, v: string) => void;
   onSaveAdd: () => void;
   onCancelAdd: () => void;
+  onDeleteBenchmark?: (row: G2Row) => void;
   saving: boolean;
   saveError: string;
 }

@@ -196,6 +196,8 @@ describe("concrete mix calculation and CSV preparation", () => {
 
   it("keeps the established CSV headers and strength-column order", () => {
     expect(CONCRETE_MIX_DESIGN_COLS.map(column => column.label)).toEqual([
+      "id",
+      "Component Code",
       "Component",
       "20 MPa (kg/m3)",
       "25 MPa (kg/m3)",

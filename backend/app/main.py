@@ -192,6 +192,7 @@ from routers.dashboard_carbon_storage import router as dashboard_carbon_storage_
 from routers.dashboard_mitigation_summary import router as dashboard_mitigation_summary_router
 from routers.dashboard_itmm_reporting import router as dashboard_itmm_reporting_router
 from routers.dashboard_ratings import router as dashboard_ratings_router
+from routers.dataset_taxonomy import router as dataset_taxonomy_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -284,6 +285,7 @@ app.include_router(grade_definitions_router)
 app.include_router(value_bands_router)
 app.include_router(metric_types_router)
 app.include_router(background_grade_metrics_router)
+app.include_router(dataset_taxonomy_router)
 app.include_router(project_dataset_exclusions_router)
 app.include_router(benchmark_mastertypes_router)
 app.include_router(benchmark_typecasts_router)

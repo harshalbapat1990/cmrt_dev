@@ -22,7 +22,7 @@ async def get_emissions_category(
     db: AsyncSession, category_id: UUID
 ) -> Optional[EmissionsCategoryRecord]:
     result = await db.execute(
-        select(EmissionsCategoryRecord).where(EmissionsCategoryRecord.id == category_id)
+        select(EmissionsCategoryRecord).where(EmissionsCategoryRecord.id == category_id, EmissionsCategoryRecord.organisation_id.is_(None))
     )
     return result.scalars().first()
 
@@ -34,7 +34,7 @@ async def list_emissions_categories(
     skip: int = 0,
     limit: int = 100,
 ) -> List[EmissionsCategoryRecord]:
-    query = select(EmissionsCategoryRecord)
+    query = select(EmissionsCategoryRecord).where(EmissionsCategoryRecord.organisation_id.is_(None))
     if is_active is not None:
         query = query.where(EmissionsCategoryRecord.is_active == is_active)
     if scope is not None:
@@ -50,7 +50,8 @@ async def list_emissions_categories_by_parent(
 ) -> List[EmissionsCategoryRecord]:
     """List categories with a specific parent (pass None to list top-level)."""
     query = select(EmissionsCategoryRecord).where(
-        EmissionsCategoryRecord.parent_category_id == parent_category_id
+        EmissionsCategoryRecord.parent_category_id == parent_category_id,
+        EmissionsCategoryRecord.organisation_id.is_(None),
     )
     query = query.order_by(EmissionsCategoryRecord.sort_order, EmissionsCategoryRecord.name)
     query = query.offset(skip).limit(limit)

@@ -1,9 +1,12 @@
 """FastAPI router for the BAU concrete mix designs dataset."""
-from typing import Optional
+from typing import Optional, List
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from core.session import get_session
 from core.security import get_current_principal, Principal
@@ -20,6 +23,10 @@ from crud.concrete_mix_design import (
 from models.concrete_mix_design import (
     CALCULATED_COMPONENT_CODES,
     TOTAL_CEMENTITIOUS_CODE,
+    ConcreteMixDesign,
+    INPUT_COMPONENT_DEFINITIONS,
+    STRENGTH_FIELDS,
+    normalize_concrete_mix_component_code,
 )
 from schemas.concrete_mix_design import (
     ConcreteMixAssumptionOut,
@@ -35,6 +42,96 @@ from schemas.concrete_mix_design import (
 from core.dataset_authorization import protect_dataset_reads
 
 router = APIRouter(prefix="/api/concrete-mix-designs", tags=["concrete-mix-designs"])
+
+
+class ConcreteMixBulkUpload(BaseModel):
+    dataset_revision_id: UUID
+    rows: List[dict] = Field(min_length=1, max_length=1000)
+
+
+@router.post("/bulk-upsert")
+async def bulk_upsert_concrete_mix_designs(
+    payload: ConcreteMixBulkUpload,
+    db: AsyncSession = Depends(get_session),
+    principal: Principal = Depends(get_current_principal),
+):
+    await assert_revision_edit_permission(
+        db=db, principal=principal, dataset_revision_id=payload.dataset_revision_id,
+        dataset_type="concrete_mix_designs",
+    )
+    existing_rows = (await db.execute(select(ConcreteMixDesign).where(
+        ConcreteMixDesign.dataset_revision_id == payload.dataset_revision_id,
+        ConcreteMixDesign.is_active.is_(True),
+    ))).scalars().all()
+    by_code = {normalize_concrete_mix_component_code(row.component_code): row for row in existing_rows}
+    labels_to_code = {label.casefold(): code for code, label, _order in INPUT_COMPONENT_DEFINITIONS}
+    validated = []
+    seen_codes = set()
+    for row_number, row in enumerate(payload.rows, start=2):
+        code = normalize_concrete_mix_component_code(str(row.get("component_code") or ""))
+        label = str(row.get("component_label") or row.get("Component") or "").strip()
+        if not code and label:
+            code = labels_to_code.get(label.casefold(), "")
+        if not code:
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: component code or known component label is required")
+        if code in CALCULATED_COMPONENT_CODES:
+            raw_id = str(row.get("id") or "").strip()
+            if raw_id:
+                try:
+                    calculated_id = UUID(raw_id)
+                except ValueError:
+                    raise HTTPException(status_code=422, detail=f"Row {row_number}: invalid record ID")
+                if not any(item.id == calculated_id and normalize_concrete_mix_component_code(item.component_code) == code for item in existing_rows):
+                    raise HTTPException(status_code=422, detail=f"Row {row_number}: calculated row ID is outside this revision")
+            # Calculated rows are included in downloads for display parity, but
+            # their values are regenerated from inputs and assumptions below.
+            continue
+        if code in seen_codes:
+            raise HTTPException(status_code=422, detail=f"Row {row_number}: duplicate component '{label or code}'")
+        seen_codes.add(code)
+        target = None
+        raw_id = str(row.get("id") or "").strip()
+        if raw_id:
+            try:
+                record_id = UUID(raw_id)
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"Row {row_number}: invalid record ID")
+            target = next((item for item in existing_rows if item.id == record_id), None)
+            if target is None or normalize_concrete_mix_component_code(target.component_code) != code:
+                raise HTTPException(status_code=422, detail=f"Row {row_number}: ID is outside this revision or does not match the component")
+        else:
+            if code in by_code:
+                raise HTTPException(status_code=422, detail=f"Row {row_number}: component already exists; include its exported ID to update it")
+        strengths = {}
+        for field in STRENGTH_FIELDS:
+            raw = row.get(field, row.get(next((key for key in row if key.casefold() == field.replace("_", " ").casefold()), field)))
+            if raw is None or str(raw).strip() == "":
+                strengths[field] = None
+                continue
+            try:
+                value = Decimal(str(raw).strip())
+            except (InvalidOperation, ValueError):
+                raise HTTPException(status_code=422, detail=f"Row {row_number}: {field} must be numeric")
+            if not value.is_finite():
+                raise HTTPException(status_code=422, detail=f"Row {row_number}: {field} must be finite")
+            strengths[field] = value
+        validated.append((row_number, code, label or code.replace("_", " "), target, strengths))
+
+    for row_number, code, label, target, strengths in validated:
+        if target is None:
+            target = ConcreteMixDesign(
+                dataset_revision_id=payload.dataset_revision_id,
+                component_code=code, component_label=label, display_order=999,
+            )
+            db.add(target)
+        for field, value in strengths.items():
+            setattr(target, field, value)
+        if label:
+            target.component_label = label
+    await db.flush()
+    await recompute_calculated_rows(db, payload.dataset_revision_id)
+    await db.commit()
+    return {"created_or_updated": len(validated), "revision_id": str(payload.dataset_revision_id)}
 
 
 @router.get("", response_model=ConcreteMixDesignBundle)

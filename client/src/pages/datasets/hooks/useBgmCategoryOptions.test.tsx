@@ -17,7 +17,7 @@ describe('useBgmCategoryOptions', () => {
     }) as never);
 
     const { result, rerender } = renderHook(
-      ({ categoryId, revisionId, gradeId, enabled }) => useBgmCategoryOptions(categoryId, revisionId, gradeId, enabled),
+      ({ categoryId, revisionId, gradeId, enabled }) => useBgmCategoryOptions(categoryId, '', revisionId, gradeId, enabled),
       { initialProps: { categoryId: '', revisionId: 'revision-1', gradeId: '3', enabled: true } },
     );
 
@@ -52,7 +52,7 @@ describe('useBgmCategoryOptions', () => {
     });
 
     const { result, rerender } = renderHook(
-      ({ categoryId }) => useBgmCategoryOptions(categoryId, 'revision-1', '4', true),
+      ({ categoryId }) => useBgmCategoryOptions(categoryId, '', 'revision-1', '4', true),
       { initialProps: { categoryId: 'first' } },
     );
 
@@ -75,7 +75,7 @@ describe('useBgmCategoryOptions', () => {
       .mockResolvedValueOnce({ data: [] } as never)
       .mockRejectedValueOnce(new Error('request failed'));
 
-    const { result } = renderHook(() => useBgmCategoryOptions('category-1', 'revision-1', '3', true));
+    const { result } = renderHook(() => useBgmCategoryOptions('category-1', '', 'revision-1', '3', true));
     await waitFor(() => expect(result.current.subcategoryError).toBe(
       'Could not load subcategories for this category.',
     ));
@@ -84,7 +84,7 @@ describe('useBgmCategoryOptions', () => {
 
   it('does not issue an unscoped lookup without a selected revision or supported grade', async () => {
     const { rerender } = renderHook(
-      ({ revisionId, gradeId }) => useBgmCategoryOptions('', revisionId, gradeId, true),
+      ({ revisionId, gradeId }) => useBgmCategoryOptions('', '', revisionId, gradeId, true),
       { initialProps: { revisionId: '', gradeId: '3' } },
     );
     expect(mockedGet).not.toHaveBeenCalled();
@@ -96,7 +96,7 @@ describe('useBgmCategoryOptions', () => {
   it('reloads categories and subcategories when revision or grade changes', async () => {
     mockedGet.mockResolvedValue({ data: [] } as never);
     const { rerender } = renderHook(
-      ({ revisionId, gradeId }) => useBgmCategoryOptions('category-1', revisionId, gradeId, true),
+      ({ revisionId, gradeId }) => useBgmCategoryOptions('category-1', '', revisionId, gradeId, true),
       { initialProps: { revisionId: 'revision-1', gradeId: '3' } },
     );
     await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
@@ -108,17 +108,20 @@ describe('useBgmCategoryOptions', () => {
     );
   });
 
-  it('supports Grade 2 lookups with the same revision-scoped filters', async () => {
+  it('loads Grade 2 names from the organisation-aware revision-scoped taxonomy', async () => {
     mockedGet.mockResolvedValue({ data: [] } as never);
-    renderHook(() => useBgmCategoryOptions('category-2', 'revision-2', '2', true));
-    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+    renderHook(() => useBgmCategoryOptions('category-2', 'subcategory-2', 'revision-2', '2', true));
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(3));
     expect(mockedGet).toHaveBeenNthCalledWith(
       1,
-      '/api/lookup/bgm-categories?grade_ids=2&dataset_revision_id=revision-2',
+      '/api/dataset-taxonomy/options?dataset_revision_id=revision-2&kind=category',
     );
     expect(mockedGet).toHaveBeenNthCalledWith(
       2,
-      '/api/lookup/bgm-subcategories?grade_ids=2&category_id=category-2&dataset_revision_id=revision-2',
+      '/api/dataset-taxonomy/options?dataset_revision_id=revision-2&kind=subcategory&parent_id=category-2',
     );
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledWith(
+      '/api/dataset-taxonomy/options?dataset_revision_id=revision-2&kind=source&parent_id=subcategory-2',
+    ));
   });
 });

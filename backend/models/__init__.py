@@ -49,6 +49,7 @@ from .ghg_scopes import GhgScope
 from .units import Unit
 from .unit_conversions import UnitConversion
 from .emissions_categories_new import EmissionsCategoryRecord
+from .organisation_dataset_taxonomy import OrganisationDatasetTaxonomy
 from .user_guides import UserGuide
 from .user_guide_videos import UserGuideVideo
 from .terms_documents import TermsDocument

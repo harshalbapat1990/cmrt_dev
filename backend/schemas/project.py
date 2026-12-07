@@ -281,6 +281,11 @@ class ProjectPartyOut(BaseModel):
 
 
 class ProjectOut(ProjectBase):
+    # The database model permits projects created before benchmark type became
+    # mandatory (and some project workflows) to have no type assigned. Keep the
+    # response schema aligned with that nullable column; ProjectCreate still
+    # requires a type through ProjectBase.
+    project_type_id: Optional[UUID] = None
     id: UUID
     created_by_user_id: UUID
     last_updated_by_user_id: Optional[UUID] = None

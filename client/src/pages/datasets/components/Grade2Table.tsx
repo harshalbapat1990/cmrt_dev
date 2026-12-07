@@ -105,7 +105,9 @@ export default function Grade2Table({ rows, ec }: { rows: G2Row[]; ec?: BgmEditC
                 <span className="text-[10px] text-text-base">No subcategories available.</span>
               )}
             </TD>
-            <TD><InlineInput value={ec.addDraft.emissions_source ?? ''} onChange={v => ec.onAddField('emissions_source', v)} /></TD>
+            <TD><InlineInput value={ec.addDraft.emissions_source ?? ''} onChange={v => ec.onAddField('emissions_source', v)} list="grade2-emissions-sources" />
+              <datalist id="grade2-emissions-sources">{(ec.bgmSourceOpts ?? []).map(option => <option key={option.id} value={option.name} />)}</datalist>
+            </TD>
             <TD right><InlineInput value={ec.addDraft.assumed_quantity_default ?? ''} onChange={v => ec.onAddField('assumed_quantity_default', v)} type="number" /></TD>
             <TD><InlineSelect value={ec.addDraft.unit_id ?? ''} options={ec.unitOpts} onChange={v => ec.onAddField('unit_id', v)} placeholder="" /></TD>
             <TD right><InlineInput value={ec.addDraft.carbon_storage ?? ''} onChange={v => ec.onAddField('carbon_storage', v)} type="number" /></TD>
@@ -154,10 +156,16 @@ export default function Grade2Table({ rows, ec }: { rows: G2Row[]; ec?: BgmEditC
               {isSA && (
                 <TD>
                   {!ec?.editKey && !ec?.adding && (
-                    <button type="button" onClick={() => startEdit(r)} title="Edit"
-                      className="rounded p-0.5 cursor-pointer text-text-base hover:text-primary hover:bg-primary/10">
-                      <span className="material-symbols-rounded text-[14px] leading-none">edit</span>
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button type="button" onClick={() => startEdit(r)} title="Edit"
+                        className="rounded p-0.5 cursor-pointer text-text-base hover:text-primary hover:bg-primary/10">
+                        <span className="material-symbols-rounded text-[14px] leading-none">edit</span>
+                      </button>
+                      <button type="button" onClick={() => ec?.onDeleteBenchmark?.(r)} title="Delete benchmark from this draft"
+                        className="rounded p-0.5 cursor-pointer text-red-600 hover:bg-red-50">
+                        <span className="material-symbols-rounded text-[14px] leading-none">delete</span>
+                      </button>
+                    </div>
                   )}
                 </TD>
               )}

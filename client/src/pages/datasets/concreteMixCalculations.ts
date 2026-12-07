@@ -102,7 +102,7 @@ export function calculateConcreteMixComponents(
 export function prepareConcreteMixCsvRows(
   rows: ConcreteMixDesignRow[],
   assumptions: ConcreteMixAssumption | null,
-): Array<Pick<ConcreteMixDesignRow, "component_label" | ConcreteMixStrengthField>> {
+): Array<Pick<ConcreteMixDesignRow, "id" | "component_code" | "component_label" | ConcreteMixStrengthField>> {
   const uniqueRows = deduplicateConcreteMixRows(rows);
   const byCode = new Map(
     uniqueRows.map(row => [normalizeConcreteMixComponentCode(row.component_code), row]),
@@ -120,6 +120,8 @@ export function prepareConcreteMixCsvRows(
     })) as Record<ConcreteMixStrengthField, string | number | null>;
 
     return {
+      id: row?.id ?? "",
+      component_code: component.code,
       component_label: component.label,
       ...strengths,
     };

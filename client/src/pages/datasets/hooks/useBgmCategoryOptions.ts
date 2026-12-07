@@ -15,6 +15,7 @@ function toOptions(records: CategoryRecord[]): NamedOption[] {
 /** Loads category options present in the selected active BGM grade and revision. */
 export function useBgmCategoryOptions(
   selectedCategoryId: string,
+  selectedSubcategoryId: string,
   datasetRevisionId: string,
   gradeId: string,
   enabled: boolean,
@@ -25,12 +26,14 @@ export function useBgmCategoryOptions(
   const [subcategoryOptions, setSubcategoryOptions] = useState<NamedOption[]>([]);
   const [subcategoriesLoading, setSubcategoriesLoading] = useState(false);
   const [subcategoryError, setSubcategoryError] = useState('');
+  const [sourceOptions, setSourceOptions] = useState<NamedOption[]>([]);
 
   useEffect(() => {
     let current = true;
 
     setCategoryOptions([]);
     setSubcategoryOptions([]);
+    setSourceOptions([]);
     setSubcategoryError('');
     if (!enabled || !datasetRevisionId || !['2', '3', '4'].includes(gradeId)) {
       setCategoriesLoading(false);
@@ -46,7 +49,10 @@ export function useBgmCategoryOptions(
       grade_ids: gradeId,
       dataset_revision_id: datasetRevisionId,
     });
-    http.get<CategoryRecord[]>(`/api/lookup/bgm-categories?${query.toString()}`)
+    const categoriesUrl = gradeId === '2'
+      ? `/api/dataset-taxonomy/options?${new URLSearchParams({ dataset_revision_id: datasetRevisionId, kind: 'category' }).toString()}`
+      : `/api/lookup/bgm-categories?${query.toString()}`;
+    http.get<CategoryRecord[]>(categoriesUrl)
       .then(({ data }) => {
         if (current) setCategoryOptions(toOptions(data));
       })
@@ -76,7 +82,10 @@ export function useBgmCategoryOptions(
       category_id: selectedCategoryId,
       dataset_revision_id: datasetRevisionId,
     });
-    http.get<CategoryRecord[]>(`/api/lookup/bgm-subcategories?${query.toString()}`)
+    const subcategoriesUrl = gradeId === '2'
+      ? `/api/dataset-taxonomy/options?${new URLSearchParams({ dataset_revision_id: datasetRevisionId, kind: 'subcategory', parent_id: selectedCategoryId }).toString()}`
+      : `/api/lookup/bgm-subcategories?${query.toString()}`;
+    http.get<CategoryRecord[]>(subcategoriesUrl)
       .then(({ data }) => {
         if (current) setSubcategoryOptions(toOptions(data));
       })
@@ -90,6 +99,17 @@ export function useBgmCategoryOptions(
     return () => { current = false; };
   }, [datasetRevisionId, enabled, gradeId, selectedCategoryId]);
 
+  useEffect(() => {
+    let current = true;
+    setSourceOptions([]);
+    if (!enabled || gradeId !== '2' || !datasetRevisionId || !selectedSubcategoryId) return () => { current = false; };
+    const query = new URLSearchParams({ dataset_revision_id: datasetRevisionId, kind: 'source', parent_id: selectedSubcategoryId });
+    http.get<CategoryRecord[]>(`/api/dataset-taxonomy/options?${query.toString()}`)
+      .then(({ data }) => { if (current) setSourceOptions(toOptions(data)); })
+      .catch(() => { if (current) setSourceOptions([]); });
+    return () => { current = false; };
+  }, [datasetRevisionId, enabled, gradeId, selectedSubcategoryId]);
+
   return {
     categoryOptions,
     categoriesLoading,
@@ -97,5 +117,6 @@ export function useBgmCategoryOptions(
     subcategoryOptions,
     subcategoriesLoading,
     subcategoryError,
+    sourceOptions,
   };
 }

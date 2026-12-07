@@ -28,6 +28,7 @@ export function UploadModal<T>({
     parseFile,
     validateRows,
     onSuccess,
+    title = "Upload dataset rows",
     maxSizeMB = 50,
     accept = ".csv,.xlsx",
 }: UploadModalProps<T>) {
@@ -36,11 +37,13 @@ export function UploadModal<T>({
     const [stage, setStage] = useState<"idle" | "parsing" | "validating" | "uploading" | "done" | "error">("idle");
     const [progress, setProgress] = useState(0);
     const [errors, setErrors] = useState<string[]>([]);
+    const [validatedRows, setValidatedRows] = useState<T[] | null>(null);
 
     useEffect(() => {
         if (!open) {
             setFile(null);
             setErrors([]);
+            setValidatedRows(null);
             setStage("idle");
             setProgress(0);
         }
@@ -60,10 +63,11 @@ export function UploadModal<T>({
         }
         setFile(f);
         setErrors([]);
+        setValidatedRows(null);
         setStage("idle");
     };
 
-    const upload = async (e?: React.MouseEvent<HTMLButtonElement>) => {
+    const validate = async (e?: React.MouseEvent<HTMLButtonElement>) => {
         e?.preventDefault();
         if (!file) return;
 
@@ -84,17 +88,33 @@ export function UploadModal<T>({
                 return;
             }
 
-            setStage("uploading");
-            setProgress(80);
-
-            await onSuccess(validRows);
-
+            if (!validRows.length) {
+                setErrors(["No valid data rows found."]);
+                setStage("error");
+                setProgress(0);
+                return;
+            }
+            setValidatedRows(validRows);
             setProgress(100);
             setStage("done");
-
-            setTimeout(onClose, 600);
         } catch (err: any) {
             setErrors([err?.message || "Upload failed"]);
+            setStage("error");
+            setProgress(0);
+        }
+    };
+
+    const apply = async () => {
+        if (!validatedRows?.length) return;
+        try {
+            setStage("uploading");
+            setProgress(80);
+            await onSuccess(validatedRows);
+            setProgress(100);
+            setStage("done");
+            setTimeout(onClose, 600);
+        } catch (err: any) {
+            setErrors([err?.response?.data?.detail || err?.message || "Upload failed"]);
             setStage("error");
             setProgress(0);
         }
@@ -104,8 +124,8 @@ export function UploadModal<T>({
 
     return (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-            <div className="bg-white rounded shadow-lg p-6 w-full max-w-xl">
-                <h3 className="text-xl font-semibold mb-4">Upload file</h3>
+            <div className="bg-white rounded shadow-lg p-6 w-[80vw] h-[80vh] max-w-none overflow-y-auto">
+                <h3 className="text-xl font-semibold mb-4">{title}</h3>
                 <div className="rounded bg-amber-50 text-amber-900 border border-amber-200 px-3 py-2 mb-3">
                     <span className="font-medium">Uploading a file will overwrite the existing data</span>
                 </div>
@@ -126,7 +146,7 @@ export function UploadModal<T>({
                             stage === "done") && <ProgressBar value={progress} />}
                     </div>
                 )}
-                <input ref={fileInputRef} type="file" accept={accept} onChange={onFileChange} style={{ display: "none" }} />
+                <input ref={fileInputRef} type="file" accept={accept} aria-label="Upload file" onChange={onFileChange} style={{ display: "none" }} />
 
                 {errors.length > 0 && (
                     <div className="mt-4 text-sm text-red-600">
@@ -136,16 +156,31 @@ export function UploadModal<T>({
                     </div>
                 )}
 
+                {validatedRows && validatedRows.length > 0 && stage === "done" && (
+                    <div className="mt-4">
+                        <p className="mb-2 text-sm font-medium">Validated preview: {validatedRows.length} row(s)</p>
+                        <div className="overflow-auto border rounded">
+                            <table className="w-full text-xs"><thead><tr>
+                                {Object.keys((validatedRows[0] as object) ?? {}).slice(0, 6).map(key => <th key={key} className="border-b p-1 text-left">{key}</th>)}
+                            </tr></thead><tbody>
+                                {validatedRows.map((row, index) => <tr key={index}>
+                                    {Object.keys((validatedRows[0] as object) ?? {}).slice(0, 6).map(key => <td key={key} className="border-b p-1">{String((row as Record<string, unknown>)[key] ?? "")}</td>)}
+                                </tr>)}
+                            </tbody></table>
+                        </div>
+                    </div>
+                )}
+
                 <div className="flex justify-end gap-3 mt-6">
                     <button type="button" className="px-4 py-2 rounded border cursor-pointer" onClick={onClose}>
                         Cancel
                     </button>
                     <button type="button"
                         className={`px-4 py-2 text-white cursor-pointer rounded ${file ? "bg-primary" : "bg-gray-300"}`}
-                        disabled={!file}
-                        onClick={(e) => upload(e)}
+                        disabled={!file || stage === "parsing" || stage === "validating" || stage === "uploading"}
+                        onClick={(e) => validatedRows ? void apply() : void validate(e)}
                     >
-                        Upload
+                        {validatedRows ? "Apply upload" : "Validate file"}
                     </button>
                 </div>
             </div>

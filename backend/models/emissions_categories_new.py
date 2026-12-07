@@ -18,6 +18,9 @@ class EmissionsCategoryRecord(Base):
         ForeignKey("emissions_categories.id", use_alter=True, name="fk__emissions_categories__parent_id"),
         nullable=True,
     )
+    # Null denotes a platform master category. Private Grade 2 taxonomy entries
+    # are stored in the same hierarchy so existing BGM foreign keys remain valid.
+    organisation_id = Column(UUID(as_uuid=True), ForeignKey("organization.id", ondelete="CASCADE"), nullable=True)
     description = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, server_default="true")
     sort_order = Column(Integer, nullable=True)

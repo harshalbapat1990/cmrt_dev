@@ -87,6 +87,7 @@ import {
 import ConcreteMixDesignTable from './components/ConcreteMixDesignTable';
 import DirectSubstitutionsTable from './components/DirectSubstitutionsTable';
 import ElectricityRecyclingAssumptionsTable from './components/ElectricityRecyclingAssumptionsTable';
+import Grade2TaxonomyManager from './components/Grade2TaxonomyManager';
 
 const DECARB_FT_OPTS = [
   { code: 'scope2_location', label: 'Scope 2 Location',  hasRegion: true  },
@@ -121,6 +122,19 @@ const TAB_ENDPOINT: Partial<Record<PageTab, string>> = {
   concrete_mix_designs:       '/api/concrete-mix-designs',
   direct_substitutions:       '/api/direct-substitutions',
   electricity_recycling_assumptions: '/api/electricity-recycling-assumptions',
+};
+
+const UPLOAD_UPDATE_METHOD: Partial<Record<PageTab, 'put' | 'supersede'>> = {
+  recycled: 'supersede',
+  transport: 'supersede',
+  waste: 'supersede',
+  operational_equipment: 'supersede',
+  decarb: 'put',
+  carbon_values: 'put',
+  ev_uptake: 'put',
+  vepm: 'put',
+  freight_rail: 'put',
+  maintenance_replacement: 'put',
 };
 
 const JURISDICTION_ID_UPLOAD_TABS = new Set<PageTab>([
@@ -212,6 +226,8 @@ export default function DatasetsPage({ scope = { type: 'DEFAULT' } }: { scope?: 
   const canManageLifecycle = canEditScope && ownsSelectedRevision;
   const canArchive = canArchiveScope && ownsSelectedRevision;
   const canEditTab = canEdit && isScopeAllowedForTab(activeTab, scope.type);
+  const canManageGrade2Taxonomy = ['ORG', 'PROJECT'].includes(scope.type)
+    && scopeRoles.includes('ORG_ADMIN');
   const [activeGroup, setActiveGroup] = useState<string>(TAB_GROUPS[0].label);
   const [rcAsOfDate, setRcAsOfDate] = useState(today);
   const [rcRows, setRcRows]         = useState<RecycledContentRow[]>([]);
@@ -248,9 +264,11 @@ export default function DatasetsPage({ scope = { type: 'DEFAULT' } }: { scope?: 
   const [bgmAddDraft,  setBgmAddDraft]  = useState<Record<string, string>>({});
   const [bgmSaving,    setBgmSaving]    = useState(false);
   const [bgmSaveError, setBgmSaveError] = useState('');
+  const [grade2DeleteTarget, setGrade2DeleteTarget] = useState<G2Row | null>(null);
   const [bgmRawRows,   setBgmRawRows]   = useState<BgmRow[]>([]);
   const bgmCategoryOptions = useBgmCategoryOptions(
     bgmAddDraft.emissions_category_id ?? '',
+    bgmAddDraft.emissions_subcategory_id ?? '',
     selectedRevisionId,
     activeGrade,
     bgmAdding && ['2', '3', '4'].includes(activeGrade),
@@ -428,6 +446,7 @@ export default function DatasetsPage({ scope = { type: 'DEFAULT' } }: { scope?: 
   const [opEqSaveError, setOpEqSaveError] = useState('');
   const [uploadTarget, setUploadTarget]   = useState<PageTab | null>(null);
   const [uploadRunning, setUploadRunning] = useState(false);
+  const [taxonomyManagerOpen, setTaxonomyManagerOpen] = useState(false);
 
   // Business-as-usual Assumptions: Default concrete mix designs
   const [cmAssumptions, setCmAssumptions]     = useState<ConcreteMixAssumption | null>(null);
@@ -2884,6 +2903,35 @@ useMemo(() => {
     } finally { setBgmSaving(false); }
   }, [bgmAddDraft, activeGrade, selectedRevisionId, bgmRawRows, metricTypeOpts, fetchData, scopeJurisdictionId]);
 
+  const doDeleteGrade2Benchmark = useCallback(async (row: G2Row) => {
+    if (!selectedRevisionId) return;
+    const metricIds = [row._cs_id, row._a1a3_id, row._a4_id, row._a5_id].filter((id): id is string => Boolean(id));
+    if (!metricIds.length) {
+      setBgmSaveError('No factor rows were found for this benchmark. Refresh the dataset and try again.');
+      return;
+    }
+    setBgmSaving(true);
+    setBgmSaveError('');
+    try {
+      await http.post('/api/background-grade-metrics/delete-grade2-benchmark', {
+        dataset_revision_id: selectedRevisionId,
+        metric_ids: metricIds,
+      });
+      await fetchData();
+      setGrade2DeleteTarget(null);
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+      setBgmSaveError(typeof detail === 'string' ? detail : 'Failed to remove benchmark.');
+    } finally {
+      setBgmSaving(false);
+    }
+  }, [selectedRevisionId, fetchData]);
+
+  const requestDeleteGrade2Benchmark = useCallback((row: G2Row) => {
+    setBgmSaveError('');
+    setGrade2DeleteTarget(row);
+  }, []);
+
   const revisionOptions  = revisions.map(r  => ({ label: r.name, value: r.id }));
 
   const g1Opts = useMemo(() => {
@@ -3189,6 +3237,43 @@ useMemo(() => {
           onClose={() => setLifecycleDialog(null)}
           onConfirm={confirmLifecycleDialog}
         />
+      )}
+      {grade2DeleteTarget && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="grade2-delete-title"
+            className="w-full max-w-lg rounded-lg bg-white shadow-xl"
+          >
+            <header className="border-b border-neutral-90 px-6 py-4">
+              <h2 id="grade2-delete-title" className="text-lg font-semibold text-text-dark">
+                Remove Grade 2 benchmark?
+              </h2>
+            </header>
+            <div className="space-y-3 px-6 py-5 text-sm text-text-base">
+              <p>
+                Remove <strong>{grade2DeleteTarget.emissions_category} / {grade2DeleteTarget.emissions_subcategory} / {grade2DeleteTarget.emissions_source}</strong> from this draft dataset?
+              </p>
+              <p>The factor rows will be deactivated and retained in history.</p>
+              {bgmSaveError && <p role="alert" className="text-red-600">{bgmSaveError}</p>}
+            </div>
+            <footer className="flex justify-end gap-2 border-t border-neutral-90 px-6 py-4">
+              <button
+                type="button"
+                onClick={() => { setGrade2DeleteTarget(null); setBgmSaveError(''); }}
+                disabled={bgmSaving}
+                className="rounded border border-neutral-70 px-4 py-2 text-sm font-medium text-text-dark hover:bg-neutral-98 disabled:opacity-50"
+              >Cancel</button>
+              <button
+                type="button"
+                onClick={() => { void doDeleteGrade2Benchmark(grade2DeleteTarget); }}
+                disabled={bgmSaving}
+                className="rounded bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >{bgmSaving ? 'Removing…' : 'Remove benchmark'}</button>
+            </footer>
+          </section>
+        </div>
       )}
       <div className="px-6 pt-6 pb-4 border-b border-neutral-90 bg-white">
         <h1 className="text-xl font-semibold text-text-dark">
@@ -3525,12 +3610,7 @@ useMemo(() => {
                   downloadCsv(tabCsvCols, tabDownloadRows, tabFilename);
                 }}
                 onDownloadTemplate={() => downloadCsv(tabCsvCols, [], `${activeTab}_template.csv`, true)}
-                onUpload={
-                  activeTab !== 'factors'
-                  && activeTab !== 'concrete_mix_designs'
-                    ? () => setUploadTarget(activeTab)
-                    : undefined
-                }
+                onUpload={() => setUploadTarget(activeTab)}
                 canEdit={canEditTab}
                 loading={uploadRunning || (activeTab === 'direct_substitutions' && directSubExporting) || (activeTab === 'electricity_recycling_assumptions' && eraExporting)}
               />
@@ -3717,6 +3797,17 @@ useMemo(() => {
                   className="ml-auto cursor-pointer rounded border border-primary px-3 py-1 text-xs font-medium text-primary hover:bg-primary/10">+ Add Row</button>
               )}
             </div>
+      )}
+
+      {activeTab === 'factors' && activeGrade === '2' && canManageGrade2Taxonomy
+        && selectedRevision && ['ORG', 'PROJECT'].includes(selectedRevision.scope_type)
+        && !fetching && !bgmAdding && !bgmEditKey && (
+        <div className="flex items-center gap-2 px-6 py-2 border-b border-neutral-90 bg-white">
+          <button type="button" onClick={() => setTaxonomyManagerOpen(true)}
+            className="rounded cursor-pointer border border-neutral-80 px-3 py-1 text-xs font-medium text-text-base hover:bg-neutral-98">
+            Manage Grade 2 names
+          </button>
+        </div>
       )}
 
       {activeTab === 'waste' && canEditTab && !addingTab && !editingId && (
@@ -4027,6 +4118,7 @@ useMemo(() => {
                 unitOpts, metricTypeOpts, ecOpts, jurOpts,
                 bgmCategoryOpts: bgmCategoryOptions.categoryOptions,
                 bgmSubcategoryOpts: bgmCategoryOptions.subcategoryOptions,
+                bgmSourceOpts: bgmCategoryOptions.sourceOptions,
                 bgmCategoriesLoading: bgmCategoryOptions.categoriesLoading,
                 bgmCategoryError: bgmCategoryOptions.categoryError,
                 bgmSubcategoriesLoading: bgmCategoryOptions.subcategoriesLoading,
@@ -4046,6 +4138,7 @@ useMemo(() => {
                   : { ...p, [f]: v }),
                 onSaveAdd: doSaveBgmAdd,
                 onCancelAdd: doCancelBgmAdd,
+                onDeleteBenchmark: requestDeleteGrade2Benchmark,
                 saving: bgmSaving,
                 saveError: bgmSaveError,
               } : undefined} />
@@ -5185,7 +5278,7 @@ useMemo(() => {
           )}
 
       </div>
-      {uploadTarget && uploadTarget !== 'audit' && uploadTarget !== 'factors' && (
+      {uploadTarget && uploadTarget !== 'audit' && (
         <UploadModal<Record<string, string>>
           open={true}
           onClose={() => setUploadTarget(null)}
@@ -5195,10 +5288,23 @@ useMemo(() => {
             const ab = await file.arrayBuffer();
             const wb = XLSX.read(ab, { type: 'array' });
             const ws = wb.Sheets[wb.SheetNames[0]];
-            return XLSX.utils.sheet_to_json<Record<string, string>>(ws, { defval: '' });
+            const parsed = XLSX.utils.sheet_to_json<Record<string, string>>(ws, { defval: '' });
+            const columnKeys = new Map(tabCsvCols.flatMap(column => [
+              [column.label.trim().toLowerCase(), column.key] as const,
+              [column.key.trim().toLowerCase(), column.key] as const,
+            ]));
+            return parsed.map(row => Object.fromEntries(Object.entries(row).map(([header, value]) => [
+              columnKeys.get(header.trim().toLowerCase()) ?? header.trim(), value,
+            ])));
           }}
           validateRows={async (rows) => {
             if (!rows.length) return { validRows: [], errors: ['No data rows found.'] };
+            if (uploadTarget === 'factors') {
+              if (!selectedRevisionId || !['1', '2', '3', '4'].includes(activeGrade)) {
+                return { validRows: [], errors: ['Select a dataset revision and Grade 1–4 before uploading.'] };
+              }
+              return { validRows: rows, errors: [] };
+            }
             if (uploadTarget === 'electricity_recycling_assumptions') {
               if (!selectedRevisionId) {
                 return { validRows: [], errors: ['Select a dataset revision before uploading.'] };
@@ -5256,12 +5362,82 @@ useMemo(() => {
               }
               return { validRows, errors };
             }
+            if (!selectedRevisionId) {
+              return { validRows: [], errors: ['Select a dataset revision before uploading.'] };
+            }
+            const rowIds = rows.map(row => String(row.id ?? '').trim()).filter(Boolean);
+            const duplicateIds = rowIds.filter((id, index) => rowIds.indexOf(id) !== index);
+            const errors = [...new Set(duplicateIds)].map(id => `Record ID ${id} appears more than once in the upload.`);
+            const existingRowsByTab: Partial<Record<PageTab, Array<{ id: string; dataset_revision_id?: string | null }>>> = {
+              recycled: rcRows, content_recycled: crfRows, transport: trRows, waste: wrRows,
+              decarb: decarbRows, carbon_values: cvRows, ev_uptake: evUptakeRows,
+              maintenance_replacement: mrRows, fugitives: fcRows, wastage_rates: wgRows,
+              direct_substitutions: directSubRows, vepm: vepmRows, freight_rail: frRows,
+              operational_equipment: opEqRows, densities: densityData, unit_conversions: ucRows,
+              energy_density_conversions: edcRows, vehicle_masses: vmRows,
+              interrupted_vehicles: ivRows, uninterrupted_vehicles: uvRows,
+              vehicle_energy: veRows, renewable_energy: recRows,
+            };
+            rows.forEach((row, index) => {
+              const rowId = String(row.id ?? '').trim();
+              if (!Object.values(row).some(value => String(value ?? '').trim() !== '')) {
+                errors.push(`Row ${index + 2}: row is empty.`);
+                return;
+              }
+              if (rowId) {
+                const existingRevision = existingRowsByTab[uploadTarget]?.find(item => item.id === rowId)?.dataset_revision_id;
+                if (existingRevision && existingRevision !== selectedRevisionId) {
+                  errors.push(`Row ${index + 2}: record ID is not in the selected dataset revision.`);
+                }
+              }
+              for (const [field, value] of Object.entries(row)) {
+                if (value === '' || value == null) continue;
+                if (/^(year|value|rate|percent|factor|quantity|distance|consumption|intensity|density|mass|energy|power|hours|days|coefficient|k[1-5]|scope[1-3]|a[1-5]|low|mid|high|recycled_content_pct|reused_content_pct|uptake_pct|default_frequency_years|construction_wastage_rate|recycling_rate|landfill_rate)$/i.test(field)) {
+                  const numeric = Number(String(value).replace(/,/g, '').replace(/%$/, ''));
+                  if (!Number.isFinite(numeric)) errors.push(`Row ${index + 2}: ${field} must be numeric.`);
+                }
+              }
+            });
+            if (errors.length) return { validRows: [], errors };
             return { validRows: rows, errors: [] };
           }}
           onSuccess={async (rows) => {
+            const tabAtStart = uploadTarget;
+            if (tabAtStart === 'factors') {
+              if (!selectedRevisionId || !['1', '2', '3', '4'].includes(activeGrade)) {
+                throw new Error('Select a dataset revision and grade before uploading factors.');
+              }
+              setUploadRunning(true);
+              try {
+                await http.post('/api/background-grade-metrics/bulk-upsert', {
+                  dataset_revision_id: selectedRevisionId,
+                  grade_id: Number(activeGrade),
+                  rows,
+                });
+                await fetchData();
+              } finally {
+                setUploadRunning(false);
+                setUploadTarget(null);
+              }
+              return;
+            }
+            if (tabAtStart === 'concrete_mix_designs') {
+              if (!selectedRevisionId) throw new Error('Select a dataset revision before uploading concrete mix designs.');
+              setUploadRunning(true);
+              try {
+                await http.post('/api/concrete-mix-designs/bulk-upsert', {
+                  dataset_revision_id: selectedRevisionId,
+                  rows,
+                });
+                await fetchConcreteMix();
+              } finally {
+                setUploadRunning(false);
+                setUploadTarget(null);
+              }
+              return;
+            }
             const endpoint = TAB_ENDPOINT[uploadTarget];
             if (!endpoint) return;
-            const tabAtStart = uploadTarget;
             setUploadRunning(true);
             try {
               const existingJurisdictionForUpload = (tab: PageTab, id: string): string | null => {
@@ -5279,6 +5455,19 @@ useMemo(() => {
                   direct_substitutions: directSubRows,
                 };
                 return rowsByTab[tab]?.find(row => row.id === id)?.jurisdiction_id ?? null;
+              };
+              const existingRevisionForUpload = (tab: PageTab, id: string): string | null => {
+                const rowsByTab: Partial<Record<PageTab, Array<{ id: string; dataset_revision_id?: string | null }>>> = {
+                  recycled: rcRows, content_recycled: crfRows, transport: trRows, waste: wrRows,
+                  decarb: decarbRows, carbon_values: cvRows, ev_uptake: evUptakeRows,
+                  maintenance_replacement: mrRows, fugitives: fcRows, wastage_rates: wgRows,
+                  direct_substitutions: directSubRows, vepm: vepmRows, freight_rail: frRows,
+                  operational_equipment: opEqRows, densities: densityData, unit_conversions: ucRows,
+                  energy_density_conversions: edcRows, vehicle_masses: vmRows,
+                  interrupted_vehicles: ivRows, uninterrupted_vehicles: uvRows,
+                  vehicle_energy: veRows, renewable_energy: recRows,
+                };
+                return rowsByTab[tab]?.find(row => row.id === id)?.dataset_revision_id ?? null;
               };
               if (tabAtStart === 'direct_substitutions') {
                 if (!selectedRevisionId) return;
@@ -5329,33 +5518,72 @@ useMemo(() => {
                   });
                 }
               } else {
+                if (!selectedRevisionId) throw new Error('Select a dataset revision before uploading.');
                 for (const row of rows) {
                   const { id, ...rest } = row as Record<string, string>;
                   if (id) {
+                    const existingRevisionId = existingRevisionForUpload(tabAtStart, id);
+                    if (existingRevisionId !== selectedRevisionId) {
+                      throw new Error(`Record ${id} is not part of the selected dataset revision.`);
+                    }
                     const payload = JURISDICTION_ID_UPLOAD_TABS.has(tabAtStart)
                       ? withJurisdictionBackfill(rest, existingJurisdictionForUpload(tabAtStart, id), scopeJurisdictionId)
                       : rest;
-                    await http.patch(`${endpoint}/${id}`, payload);
+                    const body = { ...payload, dataset_revision_id: selectedRevisionId };
+                    const updateMethod = UPLOAD_UPDATE_METHOD[tabAtStart];
+                    if (updateMethod === 'supersede') {
+                      await http.post(`${endpoint}/${id}/supersede`, body);
+                    } else if (updateMethod === 'put') {
+                      await http.put(`${endpoint}/${id}`, body);
+                    } else {
+                      await http.patch(`${endpoint}/${id}`, body);
+                    }
                   } else {
                     const payload = JURISDICTION_ID_UPLOAD_TABS.has(tabAtStart)
                       ? withDefaultJurisdiction(rest, scopeJurisdictionId)
                       : rest;
-                    await http.post(endpoint, payload);
+                    await http.post(endpoint, { ...payload, dataset_revision_id: selectedRevisionId });
                   }
                 }
               }
-              if (tabAtStart === 'direct_substitutions') {
-                await fetchDirectSubstitutions();
-                 } else if (tabAtStart === 'electricity_recycling_assumptions') {
-                await fetchElectricityRecyclingAssumptions();
-                } else if (tabAtStart === 'content_recycled') {
-                await fetchContentRecycled();
+              switch (tabAtStart) {
+                case 'recycled': await fetchRecycledContent(); break;
+                case 'transport': await fetchTransport(); break;
+                case 'waste': await fetchWasteRates(); break;
+                case 'decarb': await fetchDecarbFactors(); break;
+                case 'carbon_values': await fetchCarbonValues(); break;
+                case 'ev_uptake': await fetchEvUptakeFactors(); break;
+                case 'vepm': await fetchVepmFactors(); break;
+                case 'freight_rail': await fetchFreightRailFactors(); break;
+                case 'maintenance_replacement': await fetchMaintenanceReplacementFactors(); break;
+                case 'fugitives': await fetchFugitives(); break;
+                case 'wastage_rates': await fetchWastageRates(); break;
+                case 'direct_substitutions': await fetchDirectSubstitutions(); break;
+                case 'content_recycled': await fetchContentRecycled(); break;
+                case 'electricity_recycling_assumptions': await fetchElectricityRecyclingAssumptions(); break;
+                case 'operational_equipment': await fetchOpEq(); break;
+                case 'densities': await fetchDensities(); break;
+                case 'unit_conversions': await fetchUnitConversions(); break;
+                case 'energy_density_conversions': await fetchEnergyDensityConversions(); break;
+                case 'renewable_energy': await fetchRenewableEnergy(); break;
+                case 'vehicle_masses': await fetchVehicleMasses(); break;
+                case 'interrupted_vehicles': await fetchInterruptedVehicles(); break;
+                case 'uninterrupted_vehicles': await fetchUninterruptedVehicles(); break;
+                case 'vehicle_energy': await fetchVehicleEnergy(); break;
+                default: await fetchData(); break;
               }
             } finally {
               setUploadRunning(false);
               setUploadTarget(null);
             }
           }}
+        />
+      )}
+      {taxonomyManagerOpen && selectedRevisionId && (
+        <Grade2TaxonomyManager
+          revisionId={selectedRevisionId}
+          onClose={() => setTaxonomyManagerOpen(false)}
+          onChanged={() => { void fetchData(); }}
         />
       )}
     </div>

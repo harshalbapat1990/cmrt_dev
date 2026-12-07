@@ -2,7 +2,7 @@
 
 ## Purpose and status
 
-This document describes the current dataset access policy and implementation. Revision management, the shared dataset read guard, revision-aware lookups, and the reviewed calculation routes enforce signed-in access and scope checks. Grade 2 component and B4 replacement calculations use revision-scoped factors.
+This document describes the current dataset access policy and implementation. Revision management, the shared dataset read guard, revision-aware lookups, and calculation routes enforce signed-in access and scope checks. Grade 2 component and B4 replacement calculations use revision-scoped factors. Grade 2 also supports organisation-local taxonomy names and draft-revision benchmark deactivation; dataset upload support varies by tab, as detailed below.
 
 ## Dataset scope and governance categories
 
@@ -135,9 +135,44 @@ The current implementation enforces these access and lifecycle controls:
 - Project-scoped mastertype and typecast lists check project access and filter availability through that project's bound revision. Their detail endpoints return stable reference records and require a signed-in user. The older `/api/lookup/emission-sources` and `/api/lookup/emission-factors` endpoints use global reference tables without revision ownership; they are not branch dataset endpoints.
 - The dataset UI loads own-scope revisions and published inherited revisions. Project-scope edit controls now load effective roles from `/api/me/access?project_id=...`; backend authorization remains authoritative. Other controls are presentation hints and do not replace scoped backend checks.
 
+## Grade 2 organisation taxonomy
+
+Grade 2 category, subcategory, and source choices combine platform master names with names maintained by the organisation that owns the selected revision. Default revisions expose platform names only. Organisation revisions expose platform names and that organisation's private names. Project revisions expose platform names and the owning organisation's private names. A user's ability to read these options is checked against the selected revision; the API does not return another organisation's private entries.
+
+Only an `ORG_ADMIN` of the owning organisation can create or rename its private Grade 2 taxonomy. This applies when managing the organisation's own dataset and when managing a project dataset owned by that organisation. A Project Admin or Project Editor can select the available names while editing an allowed draft project branch, but cannot change the shared organisation taxonomy solely by holding a project role. Default/master names remain platform-managed. Renaming a master name creates an organisation-local display override; it does not rename the master record or affect another organisation. Taxonomy changes are recorded in the audit log.
+
+| Selected revision | Names available for Grade 2 factors | Who can create/rename organisation-local names? |
+| --- | --- | --- |
+| `DEFAULT` | Platform master names | No organisation-local changes; platform administration owns master data |
+| `ORG` | Platform master names and the owning organisation's names/overrides | Owning `ORG_ADMIN` |
+| `PROJECT` | Platform master names and the project's owning organisation's names/overrides | Owning `ORG_ADMIN`; project roles alone cannot mutate the catalog |
+
+The taxonomy is currently enabled for Grade 2. Its storage includes a grade discriminator for possible later extension, but that field alone does not mean other grades use organisation-local taxonomy today.
+
+## Removing a Grade 2 benchmark from a branch
+
+The Grade 2 table's delete action removes a complete displayed benchmark from active use in the selected draft revision. The backend verifies revision edit permission and draft status, then checks that the supplied metric IDs all belong to the selected revision and Grade 2, are active, share the complete benchmark identity (jurisdiction, category, subcategory, source, unit, and source/comments), and account for every active metric row matching that identity. If the identity is incomplete or ambiguous, deletion is rejected.
+
+On success, the backend sets `is_active = false` on the matching metric rows in that revision. It does not physically delete rows or change IDs, other metadata, or other revisions. A published or otherwise non-editable revision cannot be changed through this action, and a row ID from another revision is rejected.
+
+## Dataset uploads
+
+The shared dataset page exposes the upload control on editable tabs and omits it for the read-only Audit Trail. Uploads use the selected revision and the tab's CSV columns/template, with parsing, client-side validation, preview, and server-side authorization. Record IDs are used to identify updates; rows without IDs may create records where the endpoint supports creation. The backend remains authoritative for revision scope and draft-only writes.
+
+Upload atomicity is not yet uniform across tabs:
+
+| Upload path | Current write behavior |
+| --- | --- |
+| Grade 1–4 Emission Factors (`background_grade_metrics`) | Dedicated bulk-upsert validates the full request before writing; updates/create operations are committed together. Supplied IDs must be active records in the selected revision and grade. Grade 2 names resolve within the selected organisation/master taxonomy. |
+| Default Concrete Mix Designs | Dedicated bulk-upsert validates the rows before applying input changes, recomputes derived rows, then commits. IDs and component codes are checked against the selected revision. |
+| Other editable dataset tabs | Existing tab-specific upsert/bulk endpoints are used. Several client upload handlers send rows sequentially, so a later row failure can occur after earlier rows have succeeded. Do not assume the entire file is atomic for these tabs. |
+| Audit Trail | Read-only; no upload control. |
+
+The UI provides a common upload entry point, but validation depth, ID/update behavior, and transaction boundaries remain endpoint-specific. In particular, the shared preview is not a guarantee that every backend row will succeed or that all tabs roll back the complete file on failure. Treat uniform all-or-nothing upload behavior as not fully implemented until the remaining tab handlers have dedicated transactional bulk endpoints and coverage.
+
 ## Verification status
 
-The backend authorization and revision checks have been run and passed, including the regression check that revision-aware lookup routes use the shared read authorization. The Grade 2 and B4 authorization coverage, Python syntax checks, and frontend production build have also been reported as passing. No authorization implementation or verification work from the current checklist remains open.
+The permissions and behavior above describe the checked-in implementation. Test and build results are time-specific and should be taken from the relevant CI run rather than inferred from this policy document. In particular, the upload section records a known consistency limitation rather than claiming that every tab has atomic bulk writes.
 
 ## Ongoing maintenance
 
@@ -146,5 +181,9 @@ Keep the route inventory current as dataset lookups and calculations are added. 
 ## Source files reviewed
 
 - `backend/core/dataset_permissions.py`, `backend/core/dataset_authorization.py`
+- `backend/routers/dataset_taxonomy.py`, `backend/models/organisation_dataset_taxonomy.py`
+- `backend/routers/background_grade_metrics.py` (Grade 2 benchmark deactivation and factor bulk-upsert)
+- `backend/routers/concrete_mix_design.py` (concrete mix bulk-upsert)
 - `backend/models/dataset_revisions.py`, `backend/schemas/dataset_revisions.py`, `backend/crud/dataset_revisions.py`, `backend/routers/dataset_revisions.py`
 - `client/src/pages/datasets/DatasetsPage.tsx`, `OrgDatasetsPage.tsx`, `ProjectDatasetsPage.tsx`, `ProjectDatasetsSelectPage.tsx`
+- `client/src/pages/datasets/components/Grade2Table.tsx`, `Grade2TaxonomyManager.tsx`, and `client/src/pages/dummy-table/UploadModal.tsx`
