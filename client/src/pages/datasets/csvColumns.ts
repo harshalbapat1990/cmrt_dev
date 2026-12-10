@@ -273,6 +273,7 @@ export const GRADE2_COLS: CsvColumn[] = [
   { key: 'emissions_subcategory', label: 'Subcategory' },
   { key: 'emissions_source',   label: 'Emissions Source' },
   { key: 'unit',               label: 'Unit' },
+  { key: 'quantity',           label: 'Qty' },
   { key: 'carbon_storage',     label: 'Carbon Storage' },
   { key: 'a1_a3',              label: 'A1-A3' },
   { key: 'a4',                 label: 'A4' },

@@ -30,6 +30,9 @@ class BackgroundGradeMetricCreate(BackgroundGradeMetricBase):
 
 class BackgroundGradeMetricUpdate(BaseModel):
     jurisdiction_id: Optional[UUID] = None
+    emissions_category_id: Optional[UUID] = None
+    emissions_subcategory_id: Optional[UUID] = None
+    emissions_source: Optional[str] = None
     value: Optional[Decimal] = None
     assumed_quantity_default: Optional[Decimal] = None
     source: Optional[str] = None

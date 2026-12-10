@@ -87,7 +87,6 @@ import {
 import ConcreteMixDesignTable from './components/ConcreteMixDesignTable';
 import DirectSubstitutionsTable from './components/DirectSubstitutionsTable';
 import ElectricityRecyclingAssumptionsTable from './components/ElectricityRecyclingAssumptionsTable';
-import Grade2TaxonomyManager from './components/Grade2TaxonomyManager';
 
 const DECARB_FT_OPTS = [
   { code: 'scope2_location', label: 'Scope 2 Location',  hasRegion: true  },
@@ -226,8 +225,6 @@ export default function DatasetsPage({ scope = { type: 'DEFAULT' } }: { scope?: 
   const canManageLifecycle = canEditScope && ownsSelectedRevision;
   const canArchive = canArchiveScope && ownsSelectedRevision;
   const canEditTab = canEdit && isScopeAllowedForTab(activeTab, scope.type);
-  const canManageGrade2Taxonomy = ['ORG', 'PROJECT'].includes(scope.type)
-    && scopeRoles.includes('ORG_ADMIN');
   const [activeGroup, setActiveGroup] = useState<string>(TAB_GROUPS[0].label);
   const [rcAsOfDate, setRcAsOfDate] = useState(today);
   const [rcRows, setRcRows]         = useState<RecycledContentRow[]>([]);
@@ -267,11 +264,11 @@ export default function DatasetsPage({ scope = { type: 'DEFAULT' } }: { scope?: 
   const [grade2DeleteTarget, setGrade2DeleteTarget] = useState<G2Row | null>(null);
   const [bgmRawRows,   setBgmRawRows]   = useState<BgmRow[]>([]);
   const bgmCategoryOptions = useBgmCategoryOptions(
-    bgmAddDraft.emissions_category_id ?? '',
-    bgmAddDraft.emissions_subcategory_id ?? '',
+    bgmAddDraft.emissions_category_id ?? bgmEditDraft.emissions_category_id ?? '',
+    bgmAddDraft.emissions_subcategory_id ?? bgmEditDraft.emissions_subcategory_id ?? '',
     selectedRevisionId,
     activeGrade,
-    bgmAdding && ['2', '3', '4'].includes(activeGrade),
+    ['2', '3', '4'].includes(activeGrade) && Boolean(selectedRevisionId),
   );
   const [auditRows, setAuditRows]           = useState<AuditLogRow[]>([]);
   const [auditFetching, setAuditFetching]   = useState(false);
@@ -446,7 +443,6 @@ export default function DatasetsPage({ scope = { type: 'DEFAULT' } }: { scope?: 
   const [opEqSaveError, setOpEqSaveError] = useState('');
   const [uploadTarget, setUploadTarget]   = useState<PageTab | null>(null);
   const [uploadRunning, setUploadRunning] = useState(false);
-  const [taxonomyManagerOpen, setTaxonomyManagerOpen] = useState(false);
 
   // Business-as-usual Assumptions: Default concrete mix designs
   const [cmAssumptions, setCmAssumptions]     = useState<ConcreteMixAssumption | null>(null);
@@ -2719,6 +2715,30 @@ useMemo(() => {
           `${r._jurisdiction_id ?? ''}||${r.emissions_category}||${r.emissions_subcategory}||${r.emissions_source}||${r.unit}` === bgmEditKey
         );
         if (!row) throw new Error('Row not found');
+        if (!selectedRevisionId) throw new Error('Select a dataset revision before editing names.');
+        const resolveName = async (kind: 'category' | 'subcategory' | 'source', name: string, parentId?: string, entryId?: string) => {
+          const { data } = await http.post<{ id: string; name: string }>('/api/dataset-taxonomy/resolve', {
+            dataset_revision_id: selectedRevisionId, kind, name, parent_id: parentId || null,
+            ...(entryId ? { entry_id: entryId } : {}),
+          });
+          return data;
+        };
+        const categoryName = (bgmEditDraft.emissions_category_name ?? row.emissions_category ?? '').trim();
+        const subcategoryName = (bgmEditDraft.emissions_subcategory_name ?? row.emissions_subcategory ?? '').trim();
+        const sourceName = (bgmEditDraft.source_name ?? row.emissions_source ?? '').trim();
+        const categoryMatch = bgmCategoryOptions.categoryOptions.find(option => option.name.trim().toLocaleLowerCase() === categoryName.toLocaleLowerCase());
+        const categoryChanged = categoryName.toLocaleLowerCase() !== String(row.emissions_category ?? '').trim().toLocaleLowerCase();
+        const resolvedCategory = await resolveName('category', categoryName, undefined,
+          categoryChanged && !categoryMatch ? row._cat_id ?? undefined : undefined);
+        const subcategoryMatch = bgmCategoryOptions.subcategoryOptions.find(option => option.name.trim().toLocaleLowerCase() === subcategoryName.toLocaleLowerCase());
+        const subcategoryChanged = subcategoryName.toLocaleLowerCase() !== String(row.emissions_subcategory ?? '').trim().toLocaleLowerCase();
+        const resolvedSubcategory = await resolveName('subcategory', subcategoryName, resolvedCategory.id,
+          subcategoryChanged && !subcategoryMatch ? row._subcat_id ?? undefined : undefined);
+        const sourceMatch = bgmCategoryOptions.sourceOptions.find(option => option.name.trim().toLocaleLowerCase() === sourceName.toLocaleLowerCase());
+        const originalSourceMatch = bgmCategoryOptions.sourceOptions.find(option => option.name.trim().toLocaleLowerCase() === String(row.emissions_source ?? '').trim().toLocaleLowerCase());
+        const sourceChanged = sourceName.toLocaleLowerCase() !== String(row.emissions_source ?? '').trim().toLocaleLowerCase();
+        await resolveName('source', sourceName, resolvedSubcategory.id,
+          sourceChanged && !sourceMatch ? originalSourceMatch?.id ?? undefined : undefined);
         const source = bgmEditDraft.source !== '' ? bgmEditDraft.source : null;
         const jurisdictionId = row._jurisdiction_id || scopeJurisdictionId;
         const qty = bgmEditDraft.quantity !== '' ? bgmEditDraft.quantity : null;
@@ -2736,6 +2756,9 @@ useMemo(() => {
             patches.push(http.patch(`/api/background-grade-metrics/${existingId}`, {
               value: val !== '' ? val : null,
               assumed_quantity_default: qty,
+              emissions_category_id: resolvedCategory.id,
+              emissions_subcategory_id: resolvedSubcategory.id,
+              emissions_source: sourceName,
               source,
               ...(jurisdictionId ? { jurisdiction_id: jurisdictionId } : {}),
             }));
@@ -2743,9 +2766,9 @@ useMemo(() => {
             patches.push(http.post('/api/background-grade-metrics', {
               dataset_revision_id: selectedRevisionId,
               grade_id: row._grade_id,
-              emissions_category_id: row._cat_id,
-              emissions_subcategory_id: row._subcat_id,
-              emissions_source: row.emissions_source || null,
+              emissions_category_id: resolvedCategory.id,
+              emissions_subcategory_id: resolvedSubcategory.id,
+              emissions_source: sourceName || null,
               unit_id: row._unit_id,
               metric_type_id: metricTypeMap.get(mtCode),
               value: val,
@@ -2836,6 +2859,25 @@ useMemo(() => {
           setBgmSaving(false); return;
         }
       } else if (grade === '2') {
+        if (!selectedRevisionId) throw new Error('Select a dataset revision before adding a benchmark.');
+        const categoryName = String(bgmAddDraft.emissions_category_name ?? '').trim();
+        const subcategoryName = String(bgmAddDraft.emissions_subcategory_name ?? '').trim();
+        const sourceName = String(bgmAddDraft.source_name ?? '').trim();
+        if (!categoryName || !subcategoryName || !sourceName) {
+          setBgmSaveError('Enter an emissions category, sub-category, and source.');
+          setBgmSaving(false); return;
+        }
+        const resolveName = async (kind: 'category' | 'subcategory' | 'source', name: string, parentId?: string) => {
+          const { data } = await http.post<{ id: string; name: string }>('/api/dataset-taxonomy/resolve', {
+            dataset_revision_id: selectedRevisionId, kind, name, parent_id: parentId || null,
+          });
+          return data;
+        };
+        const category = await resolveName('category', categoryName);
+        const subcategory = await resolveName('subcategory', subcategoryName, category.id);
+        await resolveName('source', sourceName, subcategory.id);
+        const categoryId = category.id;
+        const subcategoryId = subcategory.id;
         const metricTypeMap = new Map(bgmRawRows.map(r => [r.metric_type_code, r.metric_type_id]));
         const g2MetricCodes: [string, string][] = [
           ['carbon_storage',           'carbon_storage'],
@@ -2850,9 +2892,9 @@ useMemo(() => {
           posts.push(http.post('/api/background-grade-metrics', {
             ...base,
             jurisdiction_id: jurisdictionId,
-            emissions_category_id: bgmAddDraft.emissions_category_id || null,
-            emissions_subcategory_id: bgmAddDraft.emissions_subcategory_id || null,
-            emissions_source: bgmAddDraft.emissions_source || null,
+            emissions_category_id: categoryId,
+            emissions_subcategory_id: subcategoryId,
+            emissions_source: sourceName,
             unit_id: bgmAddDraft.unit_id || null,
             metric_type_id: mtId,
             assumed_quantity_default: bgmAddDraft.assumed_quantity_default || null,
@@ -3799,17 +3841,6 @@ useMemo(() => {
             </div>
       )}
 
-      {activeTab === 'factors' && activeGrade === '2' && canManageGrade2Taxonomy
-        && selectedRevision && ['ORG', 'PROJECT'].includes(selectedRevision.scope_type)
-        && !fetching && !bgmAdding && !bgmEditKey && (
-        <div className="flex items-center gap-2 px-6 py-2 border-b border-neutral-90 bg-white">
-          <button type="button" onClick={() => setTaxonomyManagerOpen(true)}
-            className="rounded cursor-pointer border border-neutral-80 px-3 py-1 text-xs font-medium text-text-base hover:bg-neutral-98">
-            Manage Grade 2 names
-          </button>
-        </div>
-      )}
-
       {activeTab === 'waste' && canEditTab && !addingTab && !editingId && (
         <div className="flex items-center gap-2 px-6 py-2 border-b border-neutral-90 bg-white">
           <button type="button" onClick={() => doStartAdd('waste')}
@@ -4130,12 +4161,36 @@ useMemo(() => {
                 adding: bgmAdding,
                 addDraft: bgmAddDraft,
                 onStartEdit: doStartBgmEdit,
-                onEditField: (f, v) => setBgmEditDraft(p => ({ ...p, [f]: v })),
+                onEditField: (f, v) => setBgmEditDraft(p => {
+                  if (f === 'emissions_category_name') {
+                    const match = bgmCategoryOptions.categoryOptions.find(option => option.name.trim().toLocaleLowerCase() === v.trim().toLocaleLowerCase());
+                    const changedSelection = v.trim().toLocaleLowerCase() !== String(p.emissions_category_name ?? '').trim().toLocaleLowerCase()
+                      || (match?.id ?? '') !== String(p.emissions_category_id ?? '');
+                    return { ...p, [f]: v, emissions_category_id: match?.id ?? '', ...(changedSelection ? { emissions_subcategory_id: '', emissions_subcategory_name: '', source_name: '', emissions_source: '' } : {}) };
+                  }
+                  if (f === 'emissions_subcategory_name') {
+                    const match = bgmCategoryOptions.subcategoryOptions.find(option => option.name.trim().toLocaleLowerCase() === v.trim().toLocaleLowerCase());
+                    const changedSelection = v.trim().toLocaleLowerCase() !== String(p.emissions_subcategory_name ?? '').trim().toLocaleLowerCase()
+                      || (match?.id ?? '') !== String(p.emissions_subcategory_id ?? '');
+                    return { ...p, [f]: v, emissions_subcategory_id: match?.id ?? '', ...(changedSelection ? { source_name: '', emissions_source: '' } : {}) };
+                  }
+                  return { ...p, [f]: v };
+                }),
                 onSaveEdit: doSaveBgmEdit,
                 onCancelEdit: doCancelBgmEdit,
-                onAddField: (f, v) => setBgmAddDraft(p => f === 'emissions_category_id'
-                  ? { ...p, emissions_category_id: v, emissions_subcategory_id: '' }
-                  : { ...p, [f]: v }),
+                onAddField: (f, v) => setBgmAddDraft(p => {
+                  if (f === 'emissions_category_name') {
+                    const match = bgmCategoryOptions.categoryOptions.find(option => option.name.trim().toLocaleLowerCase() === v.trim().toLocaleLowerCase());
+                    return { ...p, emissions_category_name: v, emissions_category_id: match?.id ?? '', emissions_subcategory_name: '', emissions_subcategory_id: '', source_name: '', emissions_source: '' };
+                  }
+                  if (f === 'emissions_subcategory_name') {
+                    const match = bgmCategoryOptions.subcategoryOptions.find(option => option.name.trim().toLocaleLowerCase() === v.trim().toLocaleLowerCase());
+                    const changedSelection = Boolean(match && match.id !== p.emissions_subcategory_id);
+                    return { ...p, emissions_subcategory_name: v, emissions_subcategory_id: match?.id ?? '', ...(changedSelection ? { source_name: '', emissions_source: '' } : {}) };
+                  }
+                  if (f === 'source_name') return { ...p, source_name: v, emissions_source: v };
+                  return { ...p, [f]: v };
+                }),
                 onSaveAdd: doSaveBgmAdd,
                 onCancelAdd: doCancelBgmAdd,
                 onDeleteBenchmark: requestDeleteGrade2Benchmark,
@@ -5401,7 +5456,12 @@ useMemo(() => {
             if (errors.length) return { validRows: [], errors };
             return { validRows: rows, errors: [] };
           }}
-          onSuccess={async (rows) => {
+          reviewRows={uploadTarget === 'factors' && activeGrade === '2' && selectedRevisionId
+            ? async (rows) => (await http.post('/api/background-grade-metrics/bulk-preview', {
+                dataset_revision_id: selectedRevisionId, grade_id: 2, rows,
+              })).data
+            : undefined}
+          onSuccess={async (rows, review) => {
             const tabAtStart = uploadTarget;
             if (tabAtStart === 'factors') {
               if (!selectedRevisionId || !['1', '2', '3', '4'].includes(activeGrade)) {
@@ -5409,11 +5469,21 @@ useMemo(() => {
               }
               setUploadRunning(true);
               try {
-                await http.post('/api/background-grade-metrics/bulk-upsert', {
-                  dataset_revision_id: selectedRevisionId,
-                  grade_id: Number(activeGrade),
-                  rows,
-                });
+                if (activeGrade === '2') {
+                  if (!review?.preview_token) throw new Error('Review the upload changes before applying them.');
+                  await http.post('/api/background-grade-metrics/bulk-apply', {
+                    dataset_revision_id: selectedRevisionId,
+                    grade_id: 2,
+                    rows,
+                    preview_token: review.preview_token,
+                  });
+                } else {
+                  await http.post('/api/background-grade-metrics/bulk-upsert', {
+                    dataset_revision_id: selectedRevisionId,
+                    grade_id: Number(activeGrade),
+                    rows,
+                  });
+                }
                 await fetchData();
               } finally {
                 setUploadRunning(false);
@@ -5577,13 +5647,6 @@ useMemo(() => {
               setUploadTarget(null);
             }
           }}
-        />
-      )}
-      {taxonomyManagerOpen && selectedRevisionId && (
-        <Grade2TaxonomyManager
-          revisionId={selectedRevisionId}
-          onClose={() => setTaxonomyManagerOpen(false)}
-          onChanged={() => { void fetchData(); }}
         />
       )}
     </div>

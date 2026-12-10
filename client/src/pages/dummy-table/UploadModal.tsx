@@ -5,12 +5,19 @@ export type UploadModalProps<T> = {
     onClose: () => void;
     parseFile: (file: File) => Promise<T[]>;
     validateRows: (rows: T[]) => Promise<{ validRows: T[]; errors: string[] }>;
-    onSuccess: (rows: T[]) => Promise<void> | void;
+    onSuccess: (rows: T[], review?: UploadReview) => Promise<void> | void;
+    reviewRows?: (rows: T[]) => Promise<UploadReview>;
     title?: string;
     /** Context supplied by legacy data-entry upload callers. */
     projectClass?: string | null;
     maxSizeMB?: number;
     accept?: string;
+};
+
+export type UploadReview = {
+    preview_token: string;
+    counts: Record<string, number>;
+    groups: Record<string, Array<{ row_number: number; row: Record<string, unknown>; label?: string; changes?: string[]; reason?: string }>>;
 };
 
 function ProgressBar({ value }: { value: number }) {
@@ -30,6 +37,7 @@ export function UploadModal<T>({
     parseFile,
     validateRows,
     onSuccess,
+    reviewRows,
     title = "Upload dataset rows",
     maxSizeMB = 50,
     accept = ".csv,.xlsx",
@@ -40,12 +48,14 @@ export function UploadModal<T>({
     const [progress, setProgress] = useState(0);
     const [errors, setErrors] = useState<string[]>([]);
     const [validatedRows, setValidatedRows] = useState<T[] | null>(null);
+    const [review, setReview] = useState<UploadReview | undefined>();
 
     useEffect(() => {
         if (!open) {
             setFile(null);
             setErrors([]);
             setValidatedRows(null);
+            setReview(undefined);
             setStage("idle");
             setProgress(0);
         }
@@ -66,6 +76,7 @@ export function UploadModal<T>({
         setFile(f);
         setErrors([]);
         setValidatedRows(null);
+        setReview(undefined);
         setStage("idle");
     };
 
@@ -97,6 +108,7 @@ export function UploadModal<T>({
                 return;
             }
             setValidatedRows(validRows);
+            if (reviewRows) setReview(await reviewRows(validRows));
             setProgress(100);
             setStage("done");
         } catch (err: any) {
@@ -111,7 +123,7 @@ export function UploadModal<T>({
         try {
             setStage("uploading");
             setProgress(80);
-            await onSuccess(validatedRows);
+            await onSuccess(validatedRows, review);
             setProgress(100);
             setStage("done");
             setTimeout(onClose, 600);
@@ -129,7 +141,9 @@ export function UploadModal<T>({
             <div className="bg-white rounded shadow-lg p-6 w-[80vw] h-[80vh] max-w-none overflow-y-auto">
                 <h3 className="text-xl font-semibold mb-4">{title}</h3>
                 <div className="rounded bg-amber-50 text-amber-900 border border-amber-200 px-3 py-2 mb-3">
-                    <span className="font-medium">Uploading a file will overwrite the existing data</span>
+                    <span className="font-medium">{reviewRows
+                        ? "Review grouped changes before applying. Rows omitted from the file will remain in the dataset."
+                        : "Uploading a file will overwrite the existing data"}</span>
                 </div>
 
                 <p className="text-sm text-gray-600 mb-4">
@@ -158,18 +172,28 @@ export function UploadModal<T>({
                     </div>
                 )}
 
-                {validatedRows && validatedRows.length > 0 && stage === "done" && (
-                    <div className="mt-4">
-                        <p className="mb-2 text-sm font-medium">Validated preview: {validatedRows.length} row(s)</p>
-                        <div className="overflow-auto border rounded">
-                            <table className="w-full text-xs"><thead><tr>
-                                {Object.keys((validatedRows[0] as object) ?? {}).slice(0, 6).map(key => <th key={key} className="border-b p-1 text-left">{key}</th>)}
-                            </tr></thead><tbody>
-                                {validatedRows.map((row, index) => <tr key={index}>
-                                    {Object.keys((validatedRows[0] as object) ?? {}).slice(0, 6).map(key => <td key={key} className="border-b p-1">{String((row as Record<string, unknown>)[key] ?? "")}</td>)}
-                                </tr>)}
-                            </tbody></table>
-                        </div>
+                {validatedRows && validatedRows.length > 0 && stage === "done" && review && (
+                    <div className="mt-4 space-y-3" aria-label="Upload change review">
+                        <p className="text-sm text-gray-700">Review changes by group. Applying will add new rows and update changed rows; unchanged rows are skipped and omitted rows are kept.</p>
+                        {(["new", "changed", "ambiguous"] as const).map((group) => (
+                            <section key={group} className="rounded border p-3">
+                                <h4 className="font-semibold capitalize">{group} ({review.counts[group] ?? 0})</h4>
+                                {(review.groups[group] ?? []).length > 0 && (
+                                    <ul className="mt-2 max-h-36 list-disc overflow-auto pl-5 text-xs">
+                                        {review.groups[group].map((item) => (
+                                            <li key={`${group}-${item.row_number}`} className="mb-1">
+                                                <details>
+                                                    <summary className="cursor-pointer">
+                                                        Row {item.row_number} · {item.label || "Unlabelled row"}: {item.reason || (item.changes?.length ? `Changed: ${item.changes.join("; ")}` : "Ready")}
+                                                    </summary>
+                                                    <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap rounded bg-neutral-50 p-2">{JSON.stringify(item.row, null, 2)}</pre>
+                                                </details>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </section>
+                        ))}
                     </div>
                 )}
 
@@ -179,7 +203,7 @@ export function UploadModal<T>({
                     </button>
                     <button type="button"
                         className={`px-4 py-2 text-white cursor-pointer rounded ${file ? "bg-primary" : "bg-gray-300"}`}
-                        disabled={!file || stage === "parsing" || stage === "validating" || stage === "uploading"}
+                        disabled={!file || stage === "parsing" || stage === "validating" || stage === "uploading" || Boolean(review?.counts.ambiguous)}
                         onClick={(e) => validatedRows ? void apply() : void validate(e)}
                     >
                         {validatedRows ? "Apply upload" : "Validate file"}

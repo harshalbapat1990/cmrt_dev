@@ -1,6 +1,6 @@
 import type { G2Row, BgmEditCtx } from '../types';
 import { fmtVal } from '../utils';
-import { TH, TD, InlineInput, InlineSelect, SaveCancelButtons } from './TablePrimitives';
+import { TH, TD, InlineInput, InlineSelect, InlineSearchableInput, SaveCancelButtons } from './TablePrimitives';
 
 export default function Grade2Table({ rows, ec }: { rows: G2Row[]; ec?: BgmEditCtx }) {
   const isSA = !!ec;
@@ -15,6 +15,11 @@ export default function Grade2Table({ rows, ec }: { rows: G2Row[]; ec?: BgmEditC
       a4: r.a4 != null ? String(r.a4) : '',
       a5: r.a5 != null ? String(r.a5) : '',
       source: r.source,
+      emissions_category_id: r._cat_id ?? '',
+      emissions_subcategory_id: r._subcat_id ?? '',
+      emissions_category_name: r.emissions_category ?? '',
+      emissions_subcategory_name: r.emissions_subcategory ?? '',
+      source_name: r.emissions_source ?? '',
     });
   };
 
@@ -80,34 +85,27 @@ export default function Grade2Table({ rows, ec }: { rows: G2Row[]; ec?: BgmEditC
         {ec?.adding && (
           <tr className="bg-blue-50">
             <TD>
-              <InlineSelect
-                value={ec.addDraft.emissions_category_id ?? ''}
+              <InlineSearchableInput
+                value={ec.addDraft.emissions_category_name ?? ''}
                 options={ec.bgmCategoryOpts ?? []}
-                onChange={v => ec.onAddField('emissions_category_id', v)}
-                placeholder={ec.bgmCategoriesLoading ? 'Loading…' : '— category —'}
-                disabled={ec.bgmCategoriesLoading || !!ec.bgmCategoryError}
+                onChange={v => ec.onAddField('emissions_category_name', v)}
+                placeholder="Search or add category"
+                loading={ec.bgmCategoriesLoading}
+                error={ec.bgmCategoryError}
               />
-              {ec.bgmCategoryError && <span role="alert" className="text-[10px] text-red-600">{ec.bgmCategoryError}</span>}
-              {!ec.bgmCategoriesLoading && !ec.bgmCategoryError && (ec.bgmCategoryOpts ?? []).length === 0 && (
-                <span className="text-[10px] text-text-base">No categories available for this grade and dataset.</span>
-              )}
             </TD>
             <TD>
-              <InlineSelect
-                value={ec.addDraft.emissions_subcategory_id ?? ''}
+              <InlineSearchableInput
+                value={ec.addDraft.emissions_subcategory_name ?? ''}
                 options={ec.bgmSubcategoryOpts ?? []}
-                onChange={v => ec.onAddField('emissions_subcategory_id', v)}
-                placeholder={ec.bgmSubcategoriesLoading ? 'Loading…' : ec.bgmSubcategoryError ? 'Unavailable' : ec.addDraft.emissions_category_id ? '— subcategory —' : 'Select category first'}
-                disabled={!ec.addDraft.emissions_category_id || ec.bgmSubcategoriesLoading || !!ec.bgmSubcategoryError}
+                onChange={v => ec.onAddField('emissions_subcategory_name', v)}
+                placeholder={ec.addDraft.emissions_category_name ? 'Search or add sub-category' : 'Enter category first'}
+                disabled={!ec.addDraft.emissions_category_name}
+                loading={ec.bgmSubcategoriesLoading}
+                error={ec.bgmSubcategoryError}
               />
-              {ec.bgmSubcategoryError && <span role="alert" className="text-[10px] text-red-600">{ec.bgmSubcategoryError}</span>}
-              {ec.addDraft.emissions_category_id && !ec.bgmSubcategoriesLoading && !ec.bgmSubcategoryError && (ec.bgmSubcategoryOpts ?? []).length === 0 && (
-                <span className="text-[10px] text-text-base">No subcategories available.</span>
-              )}
             </TD>
-            <TD><InlineInput value={ec.addDraft.emissions_source ?? ''} onChange={v => ec.onAddField('emissions_source', v)} list="grade2-emissions-sources" />
-              <datalist id="grade2-emissions-sources">{(ec.bgmSourceOpts ?? []).map(option => <option key={option.id} value={option.name} />)}</datalist>
-            </TD>
+            <TD><InlineSearchableInput value={ec.addDraft.source_name ?? ''} options={ec.bgmSourceOpts ?? []} onChange={v => ec.onAddField('source_name', v)} placeholder="Search or add source" /></TD>
             <TD right><InlineInput value={ec.addDraft.assumed_quantity_default ?? ''} onChange={v => ec.onAddField('assumed_quantity_default', v)} type="number" /></TD>
             <TD><InlineSelect value={ec.addDraft.unit_id ?? ''} options={ec.unitOpts} onChange={v => ec.onAddField('unit_id', v)} placeholder="" /></TD>
             <TD right><InlineInput value={ec.addDraft.carbon_storage ?? ''} onChange={v => ec.onAddField('carbon_storage', v)} type="number" /></TD>
@@ -124,9 +122,9 @@ export default function Grade2Table({ rows, ec }: { rows: G2Row[]; ec?: BgmEditC
           if (isEditing && ec) {
             return (
               <tr key={i} className="bg-amber-50">
-                <TD muted>{r.emissions_category}</TD>
-                <TD muted>{r.emissions_subcategory}</TD>
-                <TD muted>{r.emissions_source}</TD>
+                <TD><InlineSearchableInput value={ec.editDraft.emissions_category_name ?? ''} options={ec.bgmCategoryOpts ?? []} onChange={v => ec.onEditField('emissions_category_name', v)} placeholder="Search or add category" loading={ec.bgmCategoriesLoading} error={ec.bgmCategoryError} /></TD>
+                <TD><InlineSearchableInput value={ec.editDraft.emissions_subcategory_name ?? ''} options={ec.bgmSubcategoryOpts ?? []} onChange={v => ec.onEditField('emissions_subcategory_name', v)} placeholder={ec.editDraft.emissions_category_name ? 'Search or add sub-category' : 'Enter category first'} disabled={!ec.editDraft.emissions_category_name} loading={ec.bgmSubcategoriesLoading} error={ec.bgmSubcategoryError} /></TD>
+                <TD><InlineSearchableInput value={ec.editDraft.source_name ?? ''} options={ec.bgmSourceOpts ?? []} onChange={v => ec.onEditField('source_name', v)} placeholder="Search or add source" /></TD>
                 <TD right><InlineInput value={ec.editDraft.quantity ?? ''} onChange={v => ec.onEditField('quantity', v)} type="number" /></TD>
                 <TD muted>{r.unit}</TD>
                 <TD right><InlineInput value={ec.editDraft.carbon_storage ?? ''} onChange={v => ec.onEditField('carbon_storage', v)} type="number" /></TD>

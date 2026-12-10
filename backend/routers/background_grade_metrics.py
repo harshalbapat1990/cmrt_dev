@@ -1,10 +1,13 @@
 from typing import List, Optional
 from uuid import UUID
 from decimal import Decimal, InvalidOperation
+import unicodedata
+import hashlib
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.session import get_session
@@ -33,6 +36,7 @@ from models.benchmark_mastertypes import BenchmarkMastertype
 from models.benchmark_typecasts import BenchmarkTypecast
 from models.project import Project
 from models.organisation_dataset_taxonomy import OrganisationDatasetTaxonomy
+from uuid import uuid4
 
 from core.dataset_authorization import protect_dataset_reads
 
@@ -48,6 +52,10 @@ class BackgroundGradeMetricBulkUpload(BaseModel):
     dataset_revision_id: UUID
     grade_id: int = Field(ge=1, le=4)
     rows: List[dict] = Field(min_length=1, max_length=5000)
+
+
+class BackgroundGradeMetricBulkApply(BackgroundGradeMetricBulkUpload):
+    preview_token: str = Field(min_length=32, max_length=64)
 
 
 _UPLOAD_METRICS = {
@@ -85,54 +93,59 @@ async def _revision_organisation_id(db: AsyncSession, revision_id: UUID):
 
 
 async def _validate_category_scope(db: AsyncSession, revision_id: UUID, grade_id: int, category_id, subcategory_id):
-    allowed_org_id = await _revision_organisation_id(db, revision_id)
     category_id = UUID(str(category_id)) if category_id else None
     subcategory_id = UUID(str(subcategory_id)) if subcategory_id else None
     for category_id_to_check in (category_id, subcategory_id):
         if category_id_to_check is None:
             continue
         item = (await db.execute(select(EmissionsCategoryRecord).where(EmissionsCategoryRecord.id == category_id_to_check))).scalar_one_or_none()
-        if not item or (item.organisation_id is not None and (grade_id != 2 or item.organisation_id != allowed_org_id)):
+        if not item or (item.organisation_id is not None and grade_id != 2):
             raise HTTPException(status_code=422, detail="Category is not available to this dataset revision")
+        if item.organisation_id is not None:
+            taxonomy_entry = (await db.execute(select(OrganisationDatasetTaxonomy.id).where(
+                OrganisationDatasetTaxonomy.dataset_revision_id == revision_id,
+                OrganisationDatasetTaxonomy.grade_id == 2,
+                OrganisationDatasetTaxonomy.entry_id == item.id,
+            ))).scalar_one_or_none()
+            if not taxonomy_entry:
+                raise HTTPException(status_code=422, detail="Private category is not available to this dataset revision")
     if category_id and subcategory_id:
         parent_id = (await db.execute(select(EmissionsCategoryRecord.parent_category_id).where(EmissionsCategoryRecord.id == subcategory_id))).scalar_one_or_none()
         if parent_id != category_id:
             raise HTTPException(status_code=422, detail="Subcategory does not belong to the selected category")
 
 
-async def _resolve_taxonomy_category_name(db, organisation_id, kind, name, parent_id=None):
-    """Resolve a displayed Grade 2 name, including a private master-name override."""
+async def _resolve_taxonomy_category_name(db, revision_id, kind, name, parent_id=None):
+    """Resolve a Grade 2 label from the selected revision snapshot or master catalog."""
     normalized = str(name or "").strip()
     if not normalized:
         return None
+    scoped = (await db.execute(select(OrganisationDatasetTaxonomy).where(
+        OrganisationDatasetTaxonomy.dataset_revision_id == revision_id,
+        OrganisationDatasetTaxonomy.grade_id == 2,
+        OrganisationDatasetTaxonomy.kind == kind,
+        OrganisationDatasetTaxonomy.parent_id.is_not_distinct_from(parent_id),
+        func.lower(func.btrim(OrganisationDatasetTaxonomy.name)) == normalized.casefold(),
+    ))).scalars().all()
+    ids = {entry.entry_id or entry.master_entry_id or entry.id for entry in scoped}
     query = select(EmissionsCategoryRecord.id).where(
         EmissionsCategoryRecord.is_active.is_(True),
+        EmissionsCategoryRecord.organisation_id.is_(None),
         func.lower(func.btrim(EmissionsCategoryRecord.name)) == normalized.casefold(),
         EmissionsCategoryRecord.parent_category_id.is_(None) if kind == "category" else EmissionsCategoryRecord.parent_category_id == parent_id,
-        or_(EmissionsCategoryRecord.organisation_id.is_(None), EmissionsCategoryRecord.organisation_id == organisation_id),
     )
-    ids = set((await db.execute(query)).scalars().all())
-    if organisation_id:
-        overrides = await db.execute(select(OrganisationDatasetTaxonomy.master_entry_id).where(
-            OrganisationDatasetTaxonomy.organisation_id == organisation_id,
-            OrganisationDatasetTaxonomy.grade_id == 2,
-            OrganisationDatasetTaxonomy.kind == kind,
-            func.lower(func.btrim(OrganisationDatasetTaxonomy.name)) == normalized.casefold(),
-            OrganisationDatasetTaxonomy.master_entry_id.is_not(None),
-            OrganisationDatasetTaxonomy.parent_id.is_not_distinct_from(parent_id),
-        ))
-        ids.update(value for value in overrides.scalars().all() if value)
+    ids.update((await db.execute(query)).scalars().all())
     if len(ids) != 1:
         raise HTTPException(status_code=422, detail=f"{kind.title()} name is missing or ambiguous")
     return next(iter(ids))
 
 
-async def _canonical_grade2_source(db, organisation_id, subcategory_id, displayed_name):
+async def _canonical_grade2_source(db, revision_id, subcategory_id, displayed_name):
     source_name = str(displayed_name or "").strip()
-    if not source_name or not organisation_id:
+    if not source_name:
         return source_name or None
     matches = (await db.execute(select(OrganisationDatasetTaxonomy.master_name).where(
-        OrganisationDatasetTaxonomy.organisation_id == organisation_id,
+        OrganisationDatasetTaxonomy.dataset_revision_id == revision_id,
         OrganisationDatasetTaxonomy.grade_id == 2,
         OrganisationDatasetTaxonomy.kind == "source",
         OrganisationDatasetTaxonomy.parent_id == subcategory_id,
@@ -142,6 +155,80 @@ async def _canonical_grade2_source(db, organisation_id, subcategory_id, displaye
     if len(set(matches)) > 1:
         raise HTTPException(status_code=422, detail="Source name is ambiguous in this organisation taxonomy")
     return matches[0] if matches else source_name
+
+
+async def _ensure_grade2_name(db, revision_id, organisation_id, kind, name, parent_id=None):
+    """Resolve a Grade 2 name in this revision, adding a local snapshot term if new."""
+    clean = str(name or "").strip()
+    if not clean:
+        return None
+    if kind in {"category", "subcategory"}:
+        scoped = (await db.execute(select(OrganisationDatasetTaxonomy).where(
+            OrganisationDatasetTaxonomy.dataset_revision_id == revision_id,
+            OrganisationDatasetTaxonomy.grade_id == 2,
+            OrganisationDatasetTaxonomy.kind == kind,
+            OrganisationDatasetTaxonomy.parent_id.is_not_distinct_from(parent_id),
+            func.lower(func.btrim(OrganisationDatasetTaxonomy.name)) == clean.casefold(),
+        ))).scalars().all()
+        scoped_ids = {item.entry_id or item.master_entry_id or item.id for item in scoped}
+        masters = (await db.execute(select(EmissionsCategoryRecord).where(
+            EmissionsCategoryRecord.is_active.is_(True),
+            EmissionsCategoryRecord.organisation_id.is_(None),
+            EmissionsCategoryRecord.parent_category_id.is_(None) if kind == "category" else EmissionsCategoryRecord.parent_category_id == parent_id,
+            func.lower(func.btrim(EmissionsCategoryRecord.name)) == clean.casefold(),
+        ))).scalars().all()
+        ids = scoped_ids | {item.id for item in masters}
+        if len(ids) > 1:
+            raise HTTPException(status_code=422, detail=f"{kind.title()} name is ambiguous in this revision")
+        if ids:
+            return next(iter(ids))
+        if not organisation_id:
+            raise HTTPException(status_code=422, detail=f"Custom {kind} names can only be added to organisation or project revisions")
+        category = EmissionsCategoryRecord(
+            id=uuid4(), name=clean, code=None, scope=None,
+            parent_category_id=parent_id if kind == "subcategory" else None,
+            organisation_id=organisation_id, is_active=True,
+        )
+        db.add(category)
+        await db.flush()
+        db.add(OrganisationDatasetTaxonomy(
+            organisation_id=organisation_id, dataset_revision_id=revision_id,
+            grade_id=2, kind=kind, name=clean, parent_id=parent_id, entry_id=category.id,
+        ))
+        return category.id
+
+    if not parent_id:
+        raise HTTPException(status_code=422, detail="A sub-category is required for a source")
+    scoped = (await db.execute(select(OrganisationDatasetTaxonomy).where(
+        OrganisationDatasetTaxonomy.dataset_revision_id == revision_id,
+        OrganisationDatasetTaxonomy.grade_id == 2,
+        OrganisationDatasetTaxonomy.kind == "source",
+        OrganisationDatasetTaxonomy.parent_id == parent_id,
+        func.lower(func.btrim(OrganisationDatasetTaxonomy.name)) == clean.casefold(),
+    ))).scalars().first()
+    if scoped:
+        return scoped.master_name or clean
+    master_names = (await db.execute(select(BackgroundGradeMetric.emissions_source).join(
+        DatasetRevision, DatasetRevision.id == BackgroundGradeMetric.dataset_revision_id, isouter=True,
+    ).where(
+        BackgroundGradeMetric.grade_id == 2,
+        BackgroundGradeMetric.is_active.is_(True),
+        BackgroundGradeMetric.emissions_subcategory_id == parent_id,
+        BackgroundGradeMetric.emissions_source.is_not(None),
+        or_(DatasetRevision.scope_type == "DEFAULT", BackgroundGradeMetric.dataset_revision_id.is_(None)),
+        func.lower(func.btrim(BackgroundGradeMetric.emissions_source)) == clean.casefold(),
+    ))).scalars().all()
+    if len(set(master_names)) > 1:
+        raise HTTPException(status_code=422, detail="Source name is ambiguous in the master dataset")
+    if master_names:
+        return master_names[0]
+    if not organisation_id:
+        raise HTTPException(status_code=422, detail="Custom source names can only be added to organisation or project revisions")
+    db.add(OrganisationDatasetTaxonomy(
+        organisation_id=organisation_id, dataset_revision_id=revision_id,
+        grade_id=2, kind="source", name=clean, parent_id=parent_id, entry_id=uuid4(),
+    ))
+    return clean
 
 
 def _upload_decimal(value, row_number: int, field: str):
@@ -163,6 +250,168 @@ def _upload_uuid(value, row_number: int, field: str):
         return UUID(str(value).strip())
     except (ValueError, TypeError, AttributeError):
         raise HTTPException(status_code=422, detail=f"Row {row_number}: {field} must be a valid ID")
+
+
+def _norm_text(value):
+    text = str(value or "")
+    # CSV/Excel round-trips may decode UTF-8 bytes as Latin-1 (e.g. "mÂ²"
+    # or "Signals â"). Reverse that only when the bytes form valid UTF-8.
+    for _ in range(2):
+        try:
+            repaired = text.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            break
+        if repaired == text:
+            break
+        text = repaired
+    text = text.replace("ï¿½", "�")
+    return " ".join(unicodedata.normalize("NFKC", text).split()).casefold()
+
+
+def _norm_unit(value):
+    """Normalize known unit codes and their user-facing labels for upload review."""
+    # NFKC maps m² to m2; Excel/CSV encoding can leave a stray Â before it.
+    normalized = _norm_text(value).replace("\u00c2", "")
+    aliases = {
+        "m2/week": "m2 per week",
+        "m2_per_week": "m2 per week",
+        "each/week": "each per week",
+        "each_per_week": "each per week",
+        "each mix": "each mix",
+        "each_mix": "each mix",
+    }
+    return aliases.get(normalized, normalized.replace("_", " "))
+
+
+def _normalized_decimal(value):
+    """Compare CSV/Excel numbers numerically, independent of display precision."""
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        number = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        return str(value).strip()
+    return number.normalize() if number.is_finite() else str(value).strip()
+
+
+def _same_factor_value(upload_value, stored_value):
+    """Treat differences below the Grade 2 export precision as unchanged.
+
+    The dataset table/export presents factor values to nine decimal places.
+    Excel round-trips may therefore shorten a stored Decimal while preserving
+    the value users can see and edit. Skipping these rows also preserves the
+    higher-precision stored value on apply.
+    """
+    uploaded = _normalized_decimal(upload_value)
+    stored = _normalized_decimal(stored_value)
+    if isinstance(uploaded, Decimal) and isinstance(stored, Decimal):
+        precision = Decimal("0.000000001")
+        return uploaded.quantize(precision) == stored.quantize(precision)
+    return uploaded == stored
+
+
+async def _grade2_preview(db: AsyncSession, payload: BackgroundGradeMetricBulkUpload):
+    if payload.grade_id != 2:
+        raise HTTPException(status_code=422, detail="Grouped review is currently supported for Grade 2 uploads")
+    current = await list_background_grade_metrics(
+        db, dataset_revision_id=payload.dataset_revision_id, grade_id=2, limit=20000,
+    )
+    by_id = {str(row["id"]): row for row in current}
+    groups = {"new": [], "changed": [], "unchanged": [], "ambiguous": []}
+    seen_ids: set[str] = set()
+    identity_fields = ("jurisdiction_name", "emissions_category", "emissions_subcategory", "emissions_source", "unit_code", "source")
+    metric_columns = {"carbon_storage": "carbon_storage", "a1_a3": "a1_a3", "a4": "a4", "a5": "a5"}
+    for index, raw in enumerate(payload.rows, start=2):
+        row = dict(raw)
+        record_ids = [str(row.get(field) or "").strip() for field in _UPLOAD_ID_FIELDS[2].values()]
+        record_ids = [record_id for record_id in record_ids if record_id]
+        item = {"row_number": index, "row": row, "changes": [], "label": " / ".join(str(row.get(key) or "").strip() for key in ("emissions_category", "emissions_subcategory", "emissions_source") if str(row.get(key) or "").strip()) or f"Upload row {index}"}
+        if not record_ids:
+            candidate = [existing for existing in current if all(
+                    (_norm_unit(existing.get(field)) == _norm_unit(row.get(upload_field)))
+                    if field == "unit_code" else
+                    (_norm_text(existing.get(field)) == _norm_text(row.get(upload_field)))
+                for field, upload_field in (
+                    ("jurisdiction_name", "jurisdiction"),
+                    ("emissions_category", "emissions_category"),
+                    ("emissions_subcategory", "emissions_subcategory"),
+                    ("emissions_source", "emissions_source"),
+                    ("unit_code", "unit"),
+                    ("source", "source"),
+                )
+            )]
+            benchmark_ids = {tuple(str(existing.get(field) or "") for field in ("jurisdiction_id", "emissions_category_id", "emissions_subcategory_id", "emissions_source", "unit_id", "source")) for existing in candidate}
+            if candidate:
+                item["reason"] = "A matching benchmark already exists; include its exported record IDs to identify updates safely."
+                item["candidate_count"] = len(benchmark_ids)
+                groups["ambiguous"].append(item)
+            else:
+                groups["new"].append(item)
+            continue
+        if any(record_id in seen_ids for record_id in record_ids):
+            item["reason"] = "A record ID is repeated across upload rows."
+            groups["ambiguous"].append(item)
+            continue
+        seen_ids.update(record_ids)
+        if any(record_id not in by_id for record_id in record_ids):
+            item["reason"] = "One or more IDs do not identify an active Grade 2 record in this revision."
+            groups["ambiguous"].append(item)
+            continue
+        matched = [by_id[record_id] for record_id in record_ids]
+        benchmark_keys = {tuple(str(record.get(field) or "") for field in ("jurisdiction_id", "emissions_category_id", "emissions_subcategory_id", "emissions_source", "unit_id", "source")) for record in matched}
+        if len(benchmark_keys) != 1:
+            item["reason"] = "The supplied IDs point to more than one benchmark identity."
+            groups["ambiguous"].append(item)
+            continue
+        changed_fields = []
+        for record in matched:
+            metric_code = record.get("metric_type_code")
+            upload_key = next((key for key in metric_columns if metric_columns[key] == metric_code), None)
+            if upload_key is None:
+                continue
+            proposed = row.get(upload_key)
+            proposed_value = _normalized_decimal(proposed)
+            current_value = _normalized_decimal(record.get("value"))
+            if not _same_factor_value(proposed, record.get("value")):
+                changed_fields.append(f"{upload_key}: {current_value if current_value is not None else 'blank'} → {proposed_value if proposed_value is not None else 'blank'}")
+        representative = matched[0]
+        for field, upload_field in (
+            ("jurisdiction_name", "jurisdiction"), ("emissions_category", "emissions_category"),
+            ("emissions_subcategory", "emissions_subcategory"), ("emissions_source", "emissions_source"),
+            ("unit_code", "unit"), ("source", "source"),
+        ):
+            values_match = (
+                _norm_unit(representative.get(field)) == _norm_unit(row.get(upload_field))
+                if field == "unit_code"
+                else _norm_text(representative.get(field)) == _norm_text(row.get(upload_field))
+            )
+            if not values_match:
+                changed_fields.append(f"{upload_field}: {representative.get(field) or 'blank'} → {row.get(upload_field) or 'blank'}")
+        # Older Grade 2 exports did not include Qty. Treat an omitted column as
+        # unchanged; an included-but-empty cell remains an explicit blank value.
+        if "quantity" in row and _normalized_decimal(row.get("quantity")) != _normalized_decimal(representative.get("assumed_quantity_default")):
+            changed_fields.append(f"quantity: {representative.get('assumed_quantity_default') if representative.get('assumed_quantity_default') is not None else 'blank'} → {row.get('quantity') if row.get('quantity') is not None and str(row.get('quantity')).strip() else 'blank'}")
+        if changed_fields:
+            item["changes"] = changed_fields
+            groups["changed"].append(item)
+        else:
+            groups["unchanged"].append(item)
+
+    taxonomy = (await db.execute(select(
+        OrganisationDatasetTaxonomy.entry_id, OrganisationDatasetTaxonomy.kind,
+        OrganisationDatasetTaxonomy.name, OrganisationDatasetTaxonomy.parent_id,
+        OrganisationDatasetTaxonomy.master_entry_id,
+    ).where(OrganisationDatasetTaxonomy.dataset_revision_id == payload.dataset_revision_id).order_by(
+        OrganisationDatasetTaxonomy.kind, OrganisationDatasetTaxonomy.name,
+    ))).all()
+    revision_state = json.dumps(
+        [(str(row.get("id")), str(row.get("value")), str(row.get("is_active"))) for row in current]
+        + [(str(entry.entry_id), entry.kind, entry.name, str(entry.parent_id), str(entry.master_entry_id)) for entry in taxonomy],
+        sort_keys=True,
+    )
+    request_state = json.dumps({"revision": str(payload.dataset_revision_id), "grade": 2, "rows": payload.rows}, sort_keys=True, default=str)
+    token = hashlib.sha256((revision_state + request_state).encode("utf-8")).hexdigest()
+    return {"groups": groups, "counts": {key: len(value) for key, value in groups.items()}, "preview_token": token}
 
 
 @router.post("/bulk-upsert")
@@ -218,15 +467,28 @@ async def bulk_upsert_background_grade_metrics(
         unit_id = _upload_uuid(row.get("_unit_id"), row_index, "unit ID") or await resolve_id(Unit, "code", row.get("unit"), "Unit")
         category_id = _upload_uuid(row.get("_cat_id"), row_index, "category ID")
         subcategory_id = _upload_uuid(row.get("_subcat_id"), row_index, "subcategory ID")
-        if payload.grade_id in (2, 3, 4):
+        if payload.grade_id == 2:
+            category_id = await _ensure_grade2_name(
+                db, payload.dataset_revision_id, organisation_id, "category",
+                row.get("emissions_category"),
+            )
+            subcategory_id = await _ensure_grade2_name(
+                db, payload.dataset_revision_id, organisation_id, "subcategory",
+                row.get("emissions_subcategory"), category_id,
+            )
+            grade2_source = await _ensure_grade2_name(
+                db, payload.dataset_revision_id, organisation_id, "source",
+                row.get("emissions_source"), subcategory_id,
+            )
+        elif payload.grade_id in (3, 4):
             if not category_id:
                 category_id = await _resolve_taxonomy_category_name(
-                    db, organisation_id if payload.grade_id == 2 else None,
+                    db, payload.dataset_revision_id,
                     "category", row.get("emissions_category"),
                 )
             if not subcategory_id:
                 subcategory_id = await _resolve_taxonomy_category_name(
-                    db, organisation_id if payload.grade_id == 2 else None,
+                    db, payload.dataset_revision_id,
                     "subcategory", row.get("emissions_subcategory"), category_id,
                 )
             try:
@@ -276,9 +538,7 @@ async def bulk_upsert_background_grade_metrics(
         if payload.grade_id != 1 and not (identity["emissions_category_id"] and identity["emissions_subcategory_id"] and identity["emissions_source"] and identity["unit_id"]):
             raise HTTPException(status_code=422, detail=f"Row {row_index}: category, subcategory, source, and unit are required")
         if payload.grade_id == 2:
-            identity["emissions_source"] = await _canonical_grade2_source(
-                db, organisation_id, identity["emissions_subcategory_id"], identity["emissions_source"],
-            )
+            identity["emissions_source"] = grade2_source
 
         for value_key, (band, metric_code) in _UPLOAD_METRICS[payload.grade_id].items():
             id_field = _UPLOAD_ID_FIELDS[payload.grade_id][value_key]
@@ -304,7 +564,7 @@ async def bulk_upsert_background_grade_metrics(
                 if existing.band_code != band:
                     raise HTTPException(status_code=422, detail=f"Row {row_index}: ID does not match the sensitivity band")
                 for field, expected in identity.items():
-                    if field in {"dataset_revision_id", "grade_id"}:
+                    if field in {"dataset_revision_id", "grade_id"} or payload.grade_id == 2:
                         continue
                     if getattr(existing, field) != expected:
                         raise HTTPException(status_code=422, detail=f"Row {row_index}: ID does not match the uploaded benchmark identity")
@@ -331,7 +591,13 @@ async def bulk_upsert_background_grade_metrics(
                     )
                 if (await db.execute(duplicate_query.limit(1))).scalar_one_or_none():
                     raise HTTPException(status_code=409, detail=f"Row {row_index}: matching metric already exists; include its exported ID to update it")
-            operations.append((row_index, existing, identity, metric_type, band, value, _upload_decimal(row.get("quantity"), row_index, "Qty") if payload.grade_id == 2 else None, str(row.get("source") or "").strip() or None))
+            quantity = None
+            if payload.grade_id == 2:
+                if "quantity" in row:
+                    quantity = _upload_decimal(row.get("quantity"), row_index, "Qty")
+                elif existing is not None:
+                    quantity = existing.assumed_quantity_default
+            operations.append((row_index, existing, identity, metric_type, band, value, quantity, str(row.get("source") or "").strip() or None))
 
     # No writes occur until every row and every supplied ID has passed validation.
     for _row_index, existing, identity, metric_type, band, value, quantity, source in operations:
@@ -352,6 +618,55 @@ async def bulk_upsert_background_grade_metrics(
     return {"created_or_updated": len(operations), "revision_id": str(payload.dataset_revision_id)}
 
 
+@router.post("/bulk-preview")
+async def preview_background_grade_metrics_upload(
+    payload: BackgroundGradeMetricBulkUpload,
+    db: AsyncSession = Depends(get_session),
+    principal: Principal = Depends(get_current_principal),
+):
+    await assert_revision_edit_permission(
+        db=db, principal=principal, dataset_revision_id=payload.dataset_revision_id,
+        dataset_type="background_grade_metrics",
+    )
+    return await _grade2_preview(db, payload)
+
+
+@router.post("/bulk-apply")
+async def apply_reviewed_background_grade_metrics_upload(
+    payload: BackgroundGradeMetricBulkApply,
+    db: AsyncSession = Depends(get_session),
+    principal: Principal = Depends(get_current_principal),
+):
+    await assert_revision_edit_permission(
+        db=db, principal=principal, dataset_revision_id=payload.dataset_revision_id,
+        dataset_type="background_grade_metrics",
+    )
+    preview = await _grade2_preview(db, BackgroundGradeMetricBulkUpload(
+        dataset_revision_id=payload.dataset_revision_id, grade_id=payload.grade_id, rows=payload.rows,
+    ))
+    if preview["preview_token"] != payload.preview_token:
+        raise HTTPException(status_code=409, detail="Dataset rows changed after preview. Validate the upload again.")
+    if preview["counts"]["ambiguous"]:
+        raise HTTPException(status_code=422, detail="Resolve all ambiguous rows and validate the upload again.")
+    reviewed_rows = [
+        item["row"] for group_name in ("new", "changed")
+        for item in preview["groups"][group_name]
+    ]
+    if not reviewed_rows:
+        return {"created_or_updated": 0, "unchanged": preview["counts"]["unchanged"], "revision_id": str(payload.dataset_revision_id)}
+    result = await bulk_upsert_background_grade_metrics(
+        BackgroundGradeMetricBulkUpload(
+            dataset_revision_id=payload.dataset_revision_id,
+            grade_id=payload.grade_id,
+            rows=reviewed_rows,
+        ), db, principal,
+    )
+    result["unchanged"] = preview["counts"]["unchanged"]
+    result["created"] = preview["counts"]["new"]
+    result["changed"] = preview["counts"]["changed"]
+    return result
+
+
 @router.post("", response_model=BackgroundGradeMetricOut, status_code=status.HTTP_201_CREATED)
 async def create_new_background_grade_metric(
     payload: BackgroundGradeMetricCreate,
@@ -369,9 +684,8 @@ async def create_new_background_grade_metric(
         payload.emissions_category_id, payload.emissions_subcategory_id,
     )
     if payload.grade_id == 2 and payload.dataset_revision_id and payload.emissions_source:
-        organisation_id = await _revision_organisation_id(db, payload.dataset_revision_id)
         canonical_source = await _canonical_grade2_source(
-            db, organisation_id, payload.emissions_subcategory_id, payload.emissions_source,
+            db, payload.dataset_revision_id, payload.emissions_subcategory_id, payload.emissions_source,
         )
         payload = payload.model_copy(update={"emissions_source": canonical_source})
     obj = await create_background_grade_metric(db, payload)
@@ -450,7 +764,16 @@ async def patch_background_grade_metric(
         dataset_revision_id=obj.dataset_revision_id,
         dataset_type="background_grade_metrics",
     )
-    new_obj = await supersede_background_grade_metric(db, obj, payload.model_dump(exclude_unset=True))
+    updates = payload.model_dump(exclude_unset=True)
+    if obj.grade_id == 2:
+        category_id = updates.get("emissions_category_id", obj.emissions_category_id)
+        subcategory_id = updates.get("emissions_subcategory_id", obj.emissions_subcategory_id)
+        await _validate_category_scope(db, obj.dataset_revision_id, obj.grade_id, category_id, subcategory_id)
+        if "emissions_source" in updates:
+            updates["emissions_source"] = await _canonical_grade2_source(
+                db, obj.dataset_revision_id, subcategory_id, updates["emissions_source"],
+            )
+    new_obj = await supersede_background_grade_metric(db, obj, updates)
     await db.commit()
     row = await get_background_grade_metric(db, new_obj.id)
     return BackgroundGradeMetricOut.model_validate(row)
