@@ -79,6 +79,23 @@ async def list_taxonomy_options(
             EmissionsCategoryRecord.organisation_id.is_(None),
             EmissionsCategoryRecord.parent_category_id.is_(None) if kind == "category" else EmissionsCategoryRecord.parent_category_id == parent_id,
         )
+        if kind == "category":
+            # Master categories are shared across grades, but the Grade 2
+            # editor should only offer master names represented by an active
+            # Grade 2 factor in this revision. Organisation-local Grade 2
+            # names are appended below, including names not yet used by a row.
+            query = (
+                query.join(
+                    BackgroundGradeMetric,
+                    BackgroundGradeMetric.emissions_category_id == EmissionsCategoryRecord.id,
+                )
+                .where(
+                    BackgroundGradeMetric.dataset_revision_id == dataset_revision_id,
+                    BackgroundGradeMetric.grade_id == 2,
+                    BackgroundGradeMetric.is_active.is_(True),
+                )
+                .distinct()
+            )
         master_rows = (await db.execute(query.order_by(EmissionsCategoryRecord.name))).all()
         overrides = (await db.execute(select(OrganisationDatasetTaxonomy).where(
             OrganisationDatasetTaxonomy.dataset_revision_id == dataset_revision_id,
