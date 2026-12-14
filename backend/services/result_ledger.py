@@ -27,6 +27,17 @@ def _number(value: Any) -> Optional[Decimal]:
         return None
 
 
+def concrete_baseline_delta(extra: dict[str, Any], emissions_value: Any) -> Optional[Decimal]:
+    """Signed BAU minus actual emissions for a concrete register row."""
+    baseline = _number(extra.get("base_case_emissions_tco2e"))
+    actual = _number(emissions_value)
+    if actual is None:
+        actual = _number(extra.get("total_emissions_tco2e"))
+    if baseline is None or actual is None:
+        return None
+    return baseline - actual
+
+
 async def persist_legacy_outputs(db: AsyncSession, row: ActivityData) -> int:
     """Mirror valid calculated outputs for a row into structured result facts."""
     extra = row.extra_fields or {}
@@ -170,6 +181,28 @@ async def persist_legacy_outputs(db: AsyncSession, row: ActivityData) -> int:
             else "A5"
         )
         module_values.append((f"baseline_adjustment_{module}", module, max(Decimal(0), baseline - actual), "common"))
+
+    if base in {"concreteRegSimplified", "concreteRegDetailed"}:
+        delta = concrete_baseline_delta(extra, row.emissions_tco2e)
+        if delta is not None:
+            # Signed delta: positive means savings; negative means the mix is
+            # more emissions intensive than the matched BAU mix.
+            module_values.append((
+                "baseline_adjustment_concrete",
+                "Concrete",
+                delta,
+                "common",
+            ))
+        else:
+            # Clear a previously calculated comparison if this revision no
+            # longer has the BAU data needed to establish it.
+            await db.execute(
+                delete(EmissionsResult).where(
+                    EmissionsResult.activity_data_id == row.id,
+                    EmissionsResult.value_key == "baseline_adjustment_concrete",
+                    EmissionsResult.reporting_measure == "baseline_adjustment",
+                )
+            )
 
     # Existing specialized calculators are authoritative when they already wrote
     # a result for the same module and accounting basis.

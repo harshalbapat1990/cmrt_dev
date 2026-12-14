@@ -73,6 +73,8 @@ export const concreteRegSimplifiedConfig = () => ({
                 emissions_tco2e: emissions,
                 gwp_a1a3_tco2e_m3: result.gwp_a1a3_tco2e_m3 ?? null,
                 transport_a4_ef_tco2e_m3: result.transport_a4_ef_tco2e_m3 ?? null,
+                base_case_emissions_tco2e: result.base_case_emissions_tco2e ?? null,
+                baseline_calculation_error: result.baseline_calculation_error ?? null,
             };
         },
     },

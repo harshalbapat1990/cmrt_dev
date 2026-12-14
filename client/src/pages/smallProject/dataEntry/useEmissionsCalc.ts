@@ -280,9 +280,22 @@ export function useEmissionsCalc({
                             extra_fields: extraFields,
                         });
                     } else {
-                        await ActivityDataService.updateRow(String(r.id), {
-                            emissions_tco2e: emissionsNum,
-                        });
+                        const concreteTable = tableKey === "concreteRegSimplified" || tableKey === "concreteRegDetailed";
+                        const updatePayload: {
+                            emissions_tco2e: number | null;
+                            extra_fields?: Record<string, unknown>;
+                        } = { emissions_tco2e: emissionsNum };
+                        if (concreteTable) {
+                            const updatedRow = { ...r, ...patch };
+                            const extraFields: Record<string, unknown> = {
+                                ...(r.extra_fields && typeof r.extra_fields === "object" ? r.extra_fields : {}),
+                                base_case_emissions_tco2e: patch.base_case_emissions_tco2e ?? null,
+                                baseline_calculation_error: patch.baseline_calculation_error ?? null,
+                            };
+                            updatePayload.extra_fields = extraFields;
+                            setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, ...updatedRow } : x)));
+                        }
+                        await ActivityDataService.updateRow(String(r.id), updatePayload);
                     }
                     await refreshOptionTotals();
                 } catch (e) {

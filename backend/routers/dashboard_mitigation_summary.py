@@ -100,10 +100,11 @@ class WaterfallBar(DashboardBase):
 
 
 class MitigationSummarySummary(DashboardBase):
-    """Flat summary of the five waterfall values (tCO₂e)."""
+    """Flat summary of the waterfall values (tCO₂e)."""
     base_case_tco2e: Decimal
     avoidance_reduction_tco2e: Decimal   # negative
     substitution_tco2e: Decimal          # negative
+    concrete_tco2e: Decimal               # negative when it represents savings
     other_tco2e: Decimal                 # negative
     actual_case_tco2e: Decimal
 
@@ -232,7 +233,11 @@ async def get_mitigation_summary(
     replaced = sum((value for key, value in mitigation_values.items() if key.endswith("-mitigation-subst-replaced")), Decimal(0))
     adopted = sum((value for key, value in mitigation_values.items() if key.endswith("-mitigation-subst-adopted")), Decimal(0))
     substitution_savings = max(Decimal(0), replaced - adopted)
-    other_savings = sum(ledger["baseline_adjustment"].values(), Decimal(0))
+    concrete_savings = ledger["baseline_adjustment"].get("Concrete", Decimal(0))
+    other_savings = sum(
+        (value for module, value in ledger["baseline_adjustment"].items() if module != "Concrete"),
+        Decimal(0),
+    )
     reportable_modules = {"A1-A3", "A4", "A5", "B1", "B2-5", "B6", "B7", "B8"}
     actual_case = sum(
         (value for module, value in ledger["modules"].items() if module in reportable_modules),
@@ -242,16 +247,18 @@ async def get_mitigation_summary(
     # Step values are negative (savings reduce emissions)
     avoidance_step:    Decimal = -avoidance_savings
     substitution_step: Decimal = -substitution_savings
+    concrete_step: Decimal = -concrete_savings
     other_step:        Decimal = -other_savings
 
     # Base case = actual case re-adding all savings
-    base_case: Decimal = actual_case + avoidance_savings + substitution_savings + other_savings
+    base_case: Decimal = actual_case + avoidance_savings + substitution_savings + concrete_savings + other_savings
 
     # ── Waterfall chart ──────────────────────────────────────────────────────
     chart: List[WaterfallBar] = [
         WaterfallBar(label="Base case",            value=base_case,         type="total"),
         WaterfallBar(label="Avoidance / reduction",value=avoidance_step,    type="step"),
         WaterfallBar(label="Substitution",         value=substitution_step, type="step"),
+        WaterfallBar(label="Concrete mix improvements", value=concrete_step, type="step"),
         WaterfallBar(label="Other",                value=other_step,        type="step"),
         WaterfallBar(label="Actual case",          value=actual_case,       type="total"),
     ]
@@ -260,6 +267,7 @@ async def get_mitigation_summary(
         base_case_tco2e=base_case,
         avoidance_reduction_tco2e=avoidance_step,
         substitution_tco2e=substitution_step,
+        concrete_tco2e=concrete_step,
         other_tco2e=other_step,
         actual_case_tco2e=actual_case,
     )

@@ -230,6 +230,8 @@ export default function ConcreteMixModal({ projectId, stageInstanceId, optionId,
                 notes: editMix?.notes ?? "",
                 emissions_tco2e: calculatedEmissions,
                 total_emissions_tco2e: calculatedEmissions,
+                base_case_emissions_tco2e: calcPatch?.base_case_emissions_tco2e ?? null,
+                baseline_calculation_error: calcPatch?.baseline_calculation_error ?? null,
             };
             if (!isEpd) {
                 extra_fields.materials = materials

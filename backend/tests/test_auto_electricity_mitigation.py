@@ -68,6 +68,45 @@ class TestConsolidateAdoptedRows:
 
 
 class TestBuildReplacedRows:
+    def test_zero_renewable_bau_allocates_all_electricity_to_grid(self):
+        rows = [
+            _row(source="Onsite Renewable Electricity", year=2027, qty=400),
+            _row(source="Offsite Renewable Electricity", year=2027, qty=50),
+        ]
+
+        out = build_replaced_rows(
+            rows,
+            {
+                "Onsite Renewable Electricity": Decimal("0"),
+                "Offsite Renewable Electricity": Decimal("0"),
+            },
+        )
+
+        assert out == [{
+            "emission_source": "Grid Electricity",
+            "year": 2027,
+            "quantity_mwh": 450.0,
+            "unit_display": "MWh",
+        }]
+
+    def test_unallocated_bau_share_goes_to_grid(self):
+        rows = [_row(source="Offsite Renewable Electricity", year=2027, qty=100)]
+
+        out = build_replaced_rows(
+            rows,
+            {
+                "Onsite Renewable Electricity": Decimal("0.1"),
+                "Offsite Renewable Electricity": Decimal("0.2"),
+            },
+        )
+
+        by_source = {row["emission_source"]: row["quantity_mwh"] for row in out}
+        assert by_source == {
+            "Grid Electricity": pytest.approx(70),
+            "Onsite Renewable Electricity": pytest.approx(10),
+            "Offsite Renewable Electricity": pytest.approx(20),
+        }
+
     def test_total_year_times_bau_pct(self):
         # Excel-style example: total 3365 MWh in 2030
         rows = [

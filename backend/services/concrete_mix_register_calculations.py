@@ -279,6 +279,11 @@ class ConcreteMixCalculateResponse(BaseModel):
     strength_mpa: int
     scm_pct: Optional[float] = None
     volume_m3: float
+    # BAU 0%-SCM comparison used by project mitigation reporting. It is
+    # populated by the API layer so the base case always uses the project's
+    # assigned dataset revision.
+    base_case_emissions_tco2e: Optional[float] = None
+    baseline_calculation_error: Optional[str] = None
 
     # Stage-level breakdown (tCO2e/m3)
     component_stage_ef_tco2e_m3: float = Field(
@@ -942,6 +947,8 @@ class ConcreteEPDShortcutResponse(BaseModel):
     mix_type: str
     strength_mpa: int
     volume_m3: float
+    base_case_emissions_tco2e: Optional[float] = None
+    baseline_calculation_error: Optional[str] = None
 
     gwp_a1a3_kgco2e_m3: float = Field(description="GWP Total A1-3 as supplied from EPD (kgCO2e/m3)")
     gwp_a1a3_tco2e_m3: float = Field(description="= gwp_a1a3_kgco2e_m3 / 1000")

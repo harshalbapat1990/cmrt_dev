@@ -51,6 +51,8 @@ export async function saveSimplifiedConcreteMixRow({
       notes: finalDraft.notes ?? null,
       emissions_tco2e: emissions,
       total_emissions_tco2e: emissions,
+      base_case_emissions_tco2e: finalDraft.base_case_emissions_tco2e ?? null,
+      baseline_calculation_error: finalDraft.baseline_calculation_error ?? null,
     };
     const saved = await ActivityDataService.createRow({
       project_id: projectId,

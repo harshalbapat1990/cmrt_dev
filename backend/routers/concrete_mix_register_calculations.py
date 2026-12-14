@@ -43,6 +43,29 @@ router = APIRouter(
 )
 
 
+async def _attach_bau_baseline(db: AsyncSession, result):
+    """Attach the assigned-revision 0%-SCM BAU total without blocking actuals."""
+    try:
+        baseline = await calculate_simplified_register(
+            db,
+            ConcreteSimplifiedRegisterRequest(
+                project_id=result.project_id,
+                mix_type=result.mix_type,
+                strength_mpa=result.strength_mpa,
+                scm_pct=0,
+                volume_m3=result.volume_m3,
+            ),
+        )
+        result.base_case_emissions_tco2e = baseline.base_case_emissions_tco2e
+        result.baseline_calculation_error = None
+    except Exception as exc:
+        # Actual mix emissions remain valid even if the revision lacks the BAU
+        # inputs needed for a comparison. Report the baseline issue separately.
+        result.base_case_emissions_tco2e = None
+        result.baseline_calculation_error = str(exc)
+    return result
+
+
 @router.post(
     "/calculate",
     response_model=Union[ConcreteMixCalculateResponse, List[ConcreteMixCalculateResponse]],
@@ -72,8 +95,10 @@ async def calculate_concrete_mix(
         for request in requests:
             await assert_project_dataset_revision_read_permission(db, principal, request.project_id)
         if isinstance(payload, list):
-            return await calculator.calculate_batch(db, payload)
-        return await calculator.calculate(db, payload)
+            results = await calculator.calculate_batch(db, payload)
+            return [await _attach_bau_baseline(db, result) for result in results]
+        result = await calculator.calculate(db, payload)
+        return await _attach_bau_baseline(db, result)
     except HTTPException:
         raise
     except ValueError as exc:
@@ -110,7 +135,8 @@ async def calculate_concrete_mix_epd_shortcut(
 ) -> ConcreteEPDShortcutResponse:
     try:
         await assert_project_dataset_revision_read_permission(db, principal, payload.project_id)
-        return await calculate_epd_shortcut(db, payload)
+        result = await calculate_epd_shortcut(db, payload)
+        return await _attach_bau_baseline(db, result)
     except HTTPException:
         raise
     except ValueError as exc:

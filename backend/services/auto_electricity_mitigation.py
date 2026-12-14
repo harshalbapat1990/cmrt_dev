@@ -169,13 +169,25 @@ def build_replaced_rows(
     source_rows: Sequence[ActivityData],
     era_bau_pcts: Dict[str, Decimal],
 ) -> List[Dict[str, Any]]:
-    """For each year, replaced MWh = totalYear × ERA BAU % per source."""
+    """Allocate total electricity to the BAU source mix for each year.
+
+    The BAU assumptions define onsite/offsite renewable shares; any remaining
+    share is grid electricity. In particular, zero renewable assumptions mean
+    the entire actual electricity quantity is replaced by grid electricity.
+    """
     out: List[Dict[str, Any]] = []
     for year, total in sorted(year_electricity_totals(source_rows).items()):
         if total <= 0:
             continue
+        onsite_pct = era_bau_pcts.get("Onsite Renewable Electricity", Decimal("0"))
+        offsite_pct = era_bau_pcts.get("Offsite Renewable Electricity", Decimal("0"))
+        shares = {
+            "Grid Electricity": max(Decimal("0"), Decimal("1") - onsite_pct - offsite_pct),
+            "Onsite Renewable Electricity": onsite_pct,
+            "Offsite Renewable Electricity": offsite_pct,
+        }
         for source in ALL_ELECTRICITY_SOURCES:
-            pct = era_bau_pcts.get(source, Decimal("0"))
+            pct = shares[source]
             qty = total * pct
             if qty <= 0:
                 continue

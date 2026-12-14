@@ -5,7 +5,6 @@ import { fetchAllActiveMrFactors } from "../refurbishmentTableConfig";
 import {
     type UploadKey,
 } from "../stageConstants";
-import { buildExtraFields } from "../rowTransforms";
 import {
     getYearFromValue,
     getElectricityYearWindow as resolveElectricityYearWindow,

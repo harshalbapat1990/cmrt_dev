@@ -48,10 +48,10 @@ export function useConcreteRegisterRows({
         const detailedRows = rawDetailed.map(apiRowToUiRow);
         updateRows("concreteRegSimplified", simplifiedRows);
         updateRows("concreteRegDetailed", detailedRows);
-        if (simplifiedRows.some((row) => row.emissions_tco2e == null)) {
+        if (simplifiedRows.some((row) => row.emissions_tco2e == null || row.base_case_emissions_tco2e == null)) {
           void recalcAndPersistRows("concreteRegSimplified", simplifiedRows, (rows) => updateRows("concreteRegSimplified", rows));
         }
-        if (detailedRows.some((row) => row.emissions_tco2e == null)) {
+        if (detailedRows.some((row) => row.emissions_tco2e == null || row.base_case_emissions_tco2e == null)) {
           void recalcAndPersistRows("concreteRegDetailed", detailedRows, (rows) => updateRows("concreteRegDetailed", rows));
         }
       } catch (error) {
