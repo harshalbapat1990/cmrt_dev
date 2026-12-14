@@ -23,7 +23,7 @@ async def _activity_data_model_kwargs(
     db: AsyncSession,
     payload: ActivityDataCreate,
 ) -> dict:
-    data = payload.model_dump(exclude={"metric_id"})
+    data = payload.model_dump(exclude={"metric_id", "component_source_record_id"})
     # The project binding is authoritative; clients may hold stale row-level IDs.
     data["dataset_revision_id"] = await ProjectContextHelper.fetch_project_dataset_revision(
         db, payload.project_id

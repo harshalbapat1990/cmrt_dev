@@ -177,6 +177,7 @@ export const componentReplacementConfig = (projectId?: string) => ({
       width: "22%",
       key: "emissions_category",
       editable: true,
+      editableWhen: (row: DataEntryRow) => row._syncedFromConstruction !== true,
       editorType: "select",
       idKey: "emissions_category_id",
       getOptions: async () => {
@@ -195,6 +196,7 @@ export const componentReplacementConfig = (projectId?: string) => ({
       width: "22%",
       key: "emissions_subcategory",
       editable: true,
+      editableWhen: (row: DataEntryRow) => row._syncedFromConstruction !== true,
       editorType: "select",
       idKey: "emissions_subcategory_id",
       dependsOnKeys: ["emissions_category_id"],
@@ -213,6 +215,7 @@ export const componentReplacementConfig = (projectId?: string) => ({
       width: "24%",
       key: "emissions_source_name",
       editable: true,
+      editableWhen: (row: DataEntryRow) => row._syncedFromConstruction !== true,
       editorType: "select",
       idKey: "emissions_source",
       dependsOnKeys: ["emissions_subcategory_id"],

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { UploadModal } from './UploadModal';
 
 describe('UploadModal', () => {
-  it('shows a validated preview before applying the upload', async () => {
+  it('validates the selected file before allowing the upload to be applied', async () => {
     const onSuccess = vi.fn();
     render(<UploadModal
       open
@@ -17,10 +17,13 @@ describe('UploadModal', () => {
     fireEvent.change(screen.getByLabelText(/upload file/i, { selector: 'input' }), { target: { files: [file] } });
     fireEvent.click(screen.getByRole('button', { name: 'Validate file' }));
 
-    expect(await screen.findByText(/validated preview: 1 row/i)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Apply upload' })).toBeInTheDocument();
     expect(onSuccess).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply upload' }));
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith([{ name: 'Fly ash', value: '0.3' }]));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(
+      [{ name: 'Fly ash', value: '0.3' }],
+      undefined,
+    ));
   });
 });

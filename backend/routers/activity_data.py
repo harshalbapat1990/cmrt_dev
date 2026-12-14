@@ -28,6 +28,7 @@ from crud.activity_data import (
 from crud.project import get_project
 from crud.project_stage_instances import get_project_stage_instance, list_project_stage_instances
 from crud.project_reporting_submission import get_construction_period, list_construction_periods
+from models.activity_data import ActivityData
 from models.project_stage_instances import ProjectStage
 from schemas.activity_data import ActivityDataCreate, ActivityDataOut, ActivityDataUpdate
 from services.emissions_calculator import calculate_and_store
@@ -45,6 +46,7 @@ from services.auto_electricity_mitigation import (
     sync_auto_electricity_after_row_change,
     sync_auto_electricity_for_table,
 )
+from services.component_replacement_sync import reconcile_component_replacements
 
 router = APIRouter(prefix="/api/activity-data", tags=["activity-data"])
 
@@ -173,6 +175,13 @@ async def create_row(
 
     obj = await create_activity_data(db, payload)
     await calculate_and_store(db, obj)
+    if obj.ui_table_key == "component" and getattr(obj, "project_mitigation_id", None) is None:
+        await reconcile_component_replacements(
+            db,
+            stage_instance_id=obj.project_stage_instance_id,
+            option_id=obj.project_option_id,
+            project_id=obj.project_id,
+        )
     if payload.ui_table_key in AUTO_SUBSTITUTION_TABLE_KEYS:
         proj = await get_project(db, payload.project_id)
         await sync_auto_substitution_for_source_row(db, obj, stage_instance, project=proj)
@@ -290,6 +299,23 @@ async def update_row(
     _snap_before = _activity_audit_snapshot(obj)
     updated = await update_activity_data(db, row_id, payload)
     await calculate_and_store(db, updated)
+    if updated.ui_table_key == "component" and getattr(updated, "project_mitigation_id", None) is None:
+        await reconcile_component_replacements(
+            db,
+            stage_instance_id=updated.project_stage_instance_id,
+            option_id=updated.project_option_id,
+            project_id=updated.project_id,
+        )
+    elif (
+        updated.ui_table_key == "componentRepl"
+        and (updated.extra_fields or {}).get("_syncedFromConstruction") is True
+    ):
+        await reconcile_component_replacements(
+            db,
+            stage_instance_id=updated.project_stage_instance_id,
+            option_id=updated.project_option_id,
+            project_id=updated.project_id,
+        )
     if updated.ui_table_key in AUTO_SUBSTITUTION_TABLE_KEYS:
         proj = await get_project(db, updated.project_id)
         await sync_auto_substitution_for_source_row(db, updated, stage_instance, project=proj)
@@ -369,6 +395,13 @@ async def delete_row(
     deleted = await delete_activity_data(db, row_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activity data row not found.")
+    if obj.ui_table_key == "component" and getattr(obj, "project_mitigation_id", None) is None:
+        await reconcile_component_replacements(
+            db,
+            stage_instance_id=obj.project_stage_instance_id,
+            option_id=obj.project_option_id,
+            project_id=obj.project_id,
+        )
     if is_design_ops:
         await _auto_sync_to_construction(db, stage_instance, design_option_id_for_sync)
     if elec_table_key and getattr(obj, "project_mitigation_id", None) is None:
@@ -459,6 +492,18 @@ async def bulk_upsert_rows(
     _assert_stage_not_locked(stage_instance, effective_period_id)
     await _assert_period_editable(db, effective_period_id)
 
+    component_source_ids: set[UUID] = set()
+    if ui_table_key == "component" and project_mitigation_id is None:
+        existing_query = _sa_select(ActivityData.id).where(
+            ActivityData.project_stage_instance_id == stage_instance_id,
+            ActivityData.ui_table_key == "component",
+            ActivityData.project_mitigation_id.is_(None),
+            ActivityData.project_option_id.is_(None)
+            if project_option_id is None
+            else ActivityData.project_option_id == project_option_id,
+        )
+        component_source_ids = set((await db.execute(existing_query)).scalars().all())
+
     if project_mitigation_id is None and ui_table_key in AUTO_SUBSTITUTION_TABLE_KEYS:
         await preclean_linked_auto_substitution_mitigations(db, stage_instance_id, ui_table_key, payload)
     if project_mitigation_id is None and ui_table_key in AUTO_ELECTRICITY_TABLE_KEYS:
@@ -477,6 +522,20 @@ async def bulk_upsert_rows(
     )
     for row in rows:
         await calculate_and_store(db, row)
+
+    if ui_table_key == "component" and project_mitigation_id is None:
+        explicit_old_ids = {
+            row.id: payload_row.component_source_record_id
+            for row, payload_row in zip(rows, payload)
+            if payload_row.component_source_record_id in component_source_ids
+        }
+        await reconcile_component_replacements(
+            db,
+            stage_instance_id=stage_instance.id,
+            option_id=project_option_id,
+            project_id=stage_instance.project_id,
+            explicit_old_source_ids=explicit_old_ids,
+        )
 
     design_option_id: Optional[UUID] = None
     # Auto-sync to Construction when Design OPS data is saved

@@ -8,7 +8,10 @@ import type { UploadKey } from "../stageConstants";
 import { useRowOperations } from "./useRowOperations";
 
 vi.mock("@/services/ActivityData.service", () => ({
-    default: { createRow: vi.fn().mockResolvedValue({ id: "saved-row" }) },
+    default: {
+        createRow: vi.fn().mockResolvedValue({ id: "saved-row" }),
+        deleteRow: vi.fn().mockResolvedValue(undefined),
+    },
 }));
 
 function createParams() {
@@ -36,6 +39,22 @@ function createParams() {
 }
 
 describe("useRowOperations validation", () => {
+    it("deletes a Construction Component row and checks linked replacement rows", async () => {
+        const params = createParams();
+        const getRows = vi.fn((key: UploadKey) => key === "componentRepl"
+            ? [{ id: "replacement-1", _syncedSourceId: "component-1" } as DataEntryRow]
+            : []);
+        params.getRows = getRows;
+        const { result } = renderHook(() => useRowOperations(params));
+
+        act(() => result.current.setDeleteTarget({ id: "component-1", tableKey: "component" }));
+        await act(async () => result.current.doDeleteRow());
+
+        expect(getRows).toHaveBeenCalledWith("componentRepl");
+        expect(ActivityDataService.deleteRow).toHaveBeenCalledWith("component-1");
+        expect(params.updateRows).toHaveBeenCalledWith("component", expect.any(Function));
+    });
+
     it("saves recurring Electricity boundaries with period context and no row year", async () => {
         const params = createParams();
         params.activeStageInstance = { id: "recurring-stage", stage: "RECURRING" };

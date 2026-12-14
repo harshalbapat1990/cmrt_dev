@@ -118,6 +118,7 @@ export const componentTableConfig = (projectId: string) => ({
     { key: "unit_code", label: "Unit" },
     { key: "quantity", label: "Quantity" },
     { key: "notes", label: "Notes/Comments (optional)" },
+    { key: "component_source_record_id", label: "Component record ID" },
   ],
   rules: [
     {

@@ -237,48 +237,14 @@ export function useRowOperations({
 
                 if (tableKey === "component") {
                     try {
-                        const replExtraFields: Record<string, unknown> = {
-                            emissions_category: finalRow.emissions_category,
-                            emissions_category_id: finalRow.emissions_category_id,
-                            emissions_subcategory: finalRow.emissions_subcategory,
-                            emissions_subcategory_id: finalRow.emissions_subcategory_id,
-                            source: finalRow.source,
-                            emissions_source: finalRow.emissions_source,
-                            emissions_source_name: finalRow.emissions_source_name,
-                            _syncedSourceId: saved.id,
-                            _syncedFromConstruction: true,
-                            reporting_boundary_id: boundaryId,
-                            fromBoundary: true,
-                            quantity: quantity != null ? Number(quantity) : null,
-                        };
-                        const replDraft = { ...replExtraFields, quantity: quantity ?? 0, unit_id, life: finalRow.life ?? null };
-                        let replPatch: Partial<DataEntryRow> | null = null;
-                        try { replPatch = await computeEmissionsForRow("componentRepl", replDraft); } catch (e) { console.warn('[useRowOperations] replacement emissions computation failed:', e); }
-                        const replRaw = replPatch?.total_emissions_tco2e ?? replPatch?.emissions_tco2e;
-                        const replEmissionsNum =
-                            replRaw === "-" || replRaw === "" || replRaw == null || Number.isNaN(Number(replRaw))
-                                ? null
-                                : Number(replRaw);
-                        const finalReplExtraFields: Record<string, unknown> = {
-                            ...replExtraFields,
-                            ...(replPatch || {}),
-                            emissions_tco2e: replEmissionsNum,
-                            total_emissions_tco2e: replEmissionsNum,
-                        };
-                        const replSaved = await ActivityDataService.createRow({
-                            project_id: projectId,
-                            project_stage_instance_id: activeStageInstance.id,
-                            project_option_id: activeOptionId ?? null,
-                            metric_id: metricId ?? null,
-                            quantity: quantity != null ? Number(quantity) : 0,
-                            unit_id,
-                            emissions_tco2e: replEmissionsNum,
-                            ui_table_key: "componentRepl",
-                            extra_fields: finalReplExtraFields,
-                        });
-                        updateRows("componentRepl", (rows) => [apiRowToUiRow(replSaved), ...rows]);
+                        const replacements = await ActivityDataService.fetchRows(
+                            activeStageInstance.id,
+                            "componentRepl",
+                            activeOptionId ?? undefined,
+                        );
+                        updateRows("componentRepl", replacements.map(apiRowToUiRow));
                     } catch (e) {
-                        console.warn("Failed to auto-create componentRepl for boundary component row:", e);
+                        console.warn("Failed to refresh component replacement rows:", e);
                     }
                 }
 
@@ -293,29 +259,16 @@ export function useRowOperations({
     );
 
     const syncComponentQtyToReplacement = useCallback(
-        async (sourceComponentRowId: string, newQty: DataEntryRow["quantity"]) => {
-            const replRow = getRows("componentRepl").find((row) => row._syncedSourceId === sourceComponentRowId);
-            if (!replRow?._fromApi) return;
-
-            const draft = { ...replRow, quantity: newQty };
-            const patch = await computeEmissionsForRow("componentRepl", draft);
-            const final = patch ? { ...draft, ...patch } : draft;
-
-            updateRows("componentRepl", (prev) => prev.map((row) => (row.id === replRow.id ? final : row)));
-
-            const raw = final.total_emissions_tco2e ?? final.emissions_tco2e;
-            const emissionsNum =
-                raw === "-" || raw === "" || raw == null || Number.isNaN(Number(raw)) ? null : Number(raw);
-
-            if (replRow.id == null) return;
-            await ActivityDataService.updateRow(String(replRow.id), {
-                quantity: Number(newQty),
-                emissions_tco2e: emissionsNum,
-                extra_fields: buildExtraFields(final, { keepEmissions: true, tableKey: "componentRepl" }),
-            });
-            await refreshOptionTotals();
+        async (_sourceComponentRowId: string, _newQty: DataEntryRow["quantity"]) => {
+            if (!activeStageInstance) return;
+            const replacements = await ActivityDataService.fetchRows(
+                activeStageInstance.id,
+                "componentRepl",
+                activeOptionId ?? undefined,
+            );
+            updateRows("componentRepl", replacements.map(apiRowToUiRow));
         },
-        [computeEmissionsForRow, getRows, updateRows, refreshOptionTotals]
+        [activeStageInstance, activeOptionId, apiRowToUiRow, updateRows]
     );
 
     const { onCellChange, onRowPatch, doDeleteRow } = useDataEntryRowMutations({
@@ -344,7 +297,6 @@ export function useRowOperations({
         activeOptionId,
         activePeriod,
         reportingBoundaries,
-        getRows,
         updateRows,
         setErrorForKey,
         resolveMetricId,

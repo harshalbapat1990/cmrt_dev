@@ -2,6 +2,7 @@ import React from "react";
 import Table from "@/components/common/Table";
 import InfoTooltip from "@/components/common/InfoTooltip";
 import type { UploadKey } from "@/pages/smallProject/dataEntry/stageConstants";
+import type { CsvColumn } from "@/utils/downloadCsv";
 
 type TableWrapperProps = {
   title: string;
@@ -10,6 +11,7 @@ type TableWrapperProps = {
   setRows: React.Dispatch<React.SetStateAction<any[]>>;
   columns: any[];
   exportFileName: string;
+  extraExportColumns?: CsvColumn[];
   uploadKey: UploadKey;
   renderEditor?: (col: any, props: any) => React.ReactNode;
   onRequestUpload: (key: UploadKey) => void;
@@ -39,6 +41,7 @@ const TableWrapper: React.FC<TableWrapperProps> = ({
   setRows,
   columns,
   exportFileName,
+  extraExportColumns,
   uploadKey,
   renderEditor,
   onRequestUpload,
@@ -106,6 +109,7 @@ const TableWrapper: React.FC<TableWrapperProps> = ({
               ...(renderEditor ? { renderEditor: (props: any) => renderEditor(col, props) } : {}),
             }))}
             exportFileName={exportFileName}
+            extraExportColumns={extraExportColumns}
             enableInlineNewRow
             // Bind the upload key for this block
             onRequestUpload={() => onRequestUpload(uploadKey)}

@@ -73,6 +73,11 @@ export function PrimaryStageTables({
           setRows={(updater) => updateRows(key, updater as RowsUpdater)}
           columns={columns[key]}
           exportFileName={exportFileName}
+        extraExportColumns={key === "component" ? [{
+          key: "component_source_record_id",
+          label: "Component record ID",
+          format: (_value, row) => String(row.id ?? ""),
+        }] : undefined}
           uploadKey={key}
           accordionKey={key}
           error={errors[key]}

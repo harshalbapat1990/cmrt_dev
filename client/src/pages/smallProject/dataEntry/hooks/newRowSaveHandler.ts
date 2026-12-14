@@ -227,50 +227,14 @@ export function createNewRowSaveHandler({
                 } else if (tableKey === "component") {
                     updateRows("component", (prev) => [apiRow, ...prev]);
                     try {
-                        const replExtraFields = {
-                            emissions_category: draft.emissions_category,
-                            emissions_category_id: draft.emissions_category_id,
-                            emissions_subcategory: draft.emissions_subcategory,
-                            emissions_subcategory_id: draft.emissions_subcategory_id,
-                            source: draft.source,
-                            emissions_source: draft.emissions_source,
-                            emissions_source_name: draft.emissions_source_name,
-                            _syncedSourceId: saved.id,
-                            _syncedFromConstruction: true,
-                            quantity: quantity != null ? Number(quantity) : null,
-                        };
-                        const replDraft = {
-                            ...replExtraFields,
-                            quantity: quantity ?? 0,
-                            unit_id: draft.unit_id ?? null,
-                            life: draft.life ?? null,
-                        };
-                        const replPatch = await computeEmissionsForRow("componentRepl", replDraft);
-                        const replRaw = replPatch?.total_emissions_tco2e ?? replPatch?.emissions_tco2e;
-                        const replEmissionsNum =
-                            replRaw === "-" || replRaw === "" || replRaw == null || Number.isNaN(Number(replRaw))
-                                ? null
-                                : Number(replRaw);
-                        const finalReplExtraFields: Record<string, unknown> = {
-                            ...replExtraFields,
-                            ...(replPatch || {}),
-                            emissions_tco2e: replEmissionsNum,
-                            total_emissions_tco2e: replEmissionsNum,
-                        };
-                        const replSaved = await ActivityDataService.createRow({
-                            project_id: projectId,
-                            project_stage_instance_id: activeStageInstance.id,
-                            project_option_id: activeOptionId ?? null,
-                            metric_id: metricId ?? null,
-                            quantity: quantity != null ? Number(quantity) : 0,
-                            unit_id: draft.unit_id ?? null,
-                            emissions_tco2e: replEmissionsNum,
-                            ui_table_key: "componentRepl",
-                            extra_fields: finalReplExtraFields,
-                        });
-                        updateRows("componentRepl", (prev) => [apiRowToUiRow(replSaved), ...prev]);
+                        const replacements = await ActivityDataService.fetchRows(
+                            activeStageInstance.id,
+                            "componentRepl",
+                            activeOptionId ?? undefined,
+                        );
+                        updateRows("componentRepl", replacements.map(apiRowToUiRow));
                     } catch (e) {
-                        console.warn("Failed to auto-create componentRepl row:", e);
+                        console.warn("Failed to refresh component replacement rows:", e);
                     }
                 } else {
                     updateRows(tableKey, (prev) => [apiRow, ...prev]);

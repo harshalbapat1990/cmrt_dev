@@ -216,7 +216,7 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
     );
   });
 
-  it("deletes the linked replacement row before removing the component", async () => {
+  it("deletes a component and lets the server reconcile its linked replacement row", async () => {
     const component: DataEntryRow = { id: "component-1" };
     const replacement: DataEntryRow = {
       id: "replacement-1",
@@ -250,22 +250,16 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
 
     await act(async () => result.current.doDeleteRow());
 
-    expect(ActivityDataService.deleteRow).toHaveBeenNthCalledWith(1, "replacement-1");
-    expect(ActivityDataService.deleteRow).toHaveBeenNthCalledWith(2, "component-1");
+    expect(ActivityDataService.deleteRow).toHaveBeenCalledOnce();
+    expect(ActivityDataService.deleteRow).toHaveBeenCalledWith("component-1");
     expect(updateRows).toHaveBeenCalledWith("componentRepl", expect.any(Function));
     expect(updateRows).toHaveBeenCalledWith("component", expect.any(Function));
     expect(refreshOptionTotals).toHaveBeenCalledOnce();
     expect(setDeleteTarget).toHaveBeenCalledWith(null);
   });
 
-  it("synchronizes an edited component quantity through the replacement update action", async () => {
+  it("refreshes linked replacement rows after an inline component edit", async () => {
     const component: DataEntryRow = { id: "component-1", quantity: 2, _fromApi: true };
-    const replacement: DataEntryRow = {
-      id: "replacement-1",
-      quantity: 2,
-      _fromApi: true,
-      _syncedSourceId: "component-1",
-    };
     const config: CalcConfig = {
       grade: 1,
       requiredKeys: [],
@@ -275,18 +269,16 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
       mapResultToRow: () => ({}),
     };
     const componentRows = [component];
-    const replacementRows = [replacement];
     const updateRows = vi.fn();
     const refreshOptionTotals = vi.fn(async () => undefined);
-    const computeEmissionsForRow = vi.fn(async (key: string, row: DataEntryRow) =>
-      key === "componentRepl" ? { total_emissions_tco2e: Number(row.quantity) * 2 } : { total_emissions_tco2e: 6 },
-    );
+    const computeEmissionsForRow = vi.fn(async () => ({ total_emissions_tco2e: 6 }));
+    const syncComponentQtyToReplacement = vi.fn(async () => undefined);
     vi.mocked(ActivityDataService.updateRow).mockResolvedValue(undefined as never);
 
     const { result } = renderHook(() => useDataEntryRowMutations({
       user: null,
       fugitiveList: [],
-      getRows: (key) => key === "componentRepl" ? replacementRows : componentRows,
+      getRows: () => componentRows,
       updateRows,
       setErrorForKey: vi.fn(),
       getCalcConfig: () => config,
@@ -296,7 +288,7 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
       validateElectricityYear: () => null,
       validateComponentReplLife: () => null,
       handleSaveBoundaryRow: async () => undefined,
-      syncComponentQtyToReplacement: async () => undefined,
+      syncComponentQtyToReplacement,
       deleteTarget: null,
       setDeleteTarget: vi.fn(),
     }));
@@ -307,13 +299,10 @@ describe("useDataEntryRowMutations synchronized component deletion", () => {
       item: component,
     }));
 
-    expect(computeEmissionsForRow).toHaveBeenCalledWith("componentRepl", expect.objectContaining({ quantity: 5 }));
-    expect(ActivityDataService.updateRow).toHaveBeenNthCalledWith(2, "replacement-1", expect.objectContaining({
-      quantity: 5,
-      emissions_tco2e: 10,
-      extra_fields: expect.not.objectContaining({ _fromApi: true, id: "replacement-1" }),
-    }));
-    expect(updateRows).toHaveBeenCalledWith("componentRepl", expect.any(Function));
+    expect(computeEmissionsForRow).toHaveBeenCalledWith("component", expect.objectContaining({ quantity: 5 }));
+    expect(ActivityDataService.updateRow).toHaveBeenCalledOnce();
+    expect(ActivityDataService.updateRow).toHaveBeenCalledWith("component-1", expect.objectContaining({ quantity: 5 }));
+    expect(syncComponentQtyToReplacement).toHaveBeenCalledWith("component-1", 5);
     expect(refreshOptionTotals).toHaveBeenCalledOnce();
   });
 

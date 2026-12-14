@@ -71,6 +71,7 @@ interface TableProps<T> {
   onNewRowSave?: (draft: Partial<T>) => Promise<boolean | void> | void;
   onNewRowCancel?: () => void;
   exportFileName?: string;
+  extraExportColumns?: CsvColumn[];
   onRequestUpload?: () => void;
   readOnly?: boolean;
   hideToolbarActions?: boolean;
@@ -283,6 +284,7 @@ const Table = <T extends { id: string | number }>({
   onNewRowSave,
   onNewRowCancel,
   exportFileName,
+  extraExportColumns = [],
   onRequestUpload,
   readOnly,
   hideToolbarActions,
@@ -311,8 +313,9 @@ const Table = <T extends { id: string | number }>({
         .map((c: any) => ({
           key: String(c.key),
           label: c.header,
-        })),
-    [columns],
+        }))
+        .concat(extraExportColumns),
+    [columns, extraExportColumns],
   );
 
   const handleDownloadOrExport = () => {

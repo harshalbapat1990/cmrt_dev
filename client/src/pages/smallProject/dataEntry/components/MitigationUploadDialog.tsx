@@ -70,7 +70,8 @@ export function MitigationUploadDialog({
       parseFile={async (file) => {
         if (!uploadKey) return [];
         const config = resolveUploadConfig(uploadKey, projectId);
-        return toDataEntryRows(await parseFileToRows(file, config.fileHeaders, ["quantity"], {}));
+        const fileHeaders = config.fileHeaders.filter((header) => header.key !== "component_source_record_id");
+        return toDataEntryRows(await parseFileToRows(file, fileHeaders, ["quantity"], {}));
       }}
       validateRows={async (parsed) => {
         if (!uploadKey) return { validRows: [], errors: [] };

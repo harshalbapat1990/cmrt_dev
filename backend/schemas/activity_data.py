@@ -26,6 +26,9 @@ class ActivityDataBase(BaseModel):
 
 class ActivityDataCreate(ActivityDataBase):
     created_by: Optional[UUID] = None
+    # Transient upload identity used to carry replacement-only fields across a
+    # full-table component overwrite. It is not stored on activity_data.
+    component_source_record_id: Optional[UUID] = None
 
 
 class ActivityDataUpdate(BaseModel):

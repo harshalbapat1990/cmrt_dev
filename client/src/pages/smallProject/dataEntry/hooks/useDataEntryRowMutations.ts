@@ -218,10 +218,8 @@ export function useDataEntryRowMutations({
                     if (electricityUsesPeriodYear && tableKey === "recurringG3") await refreshRecurringPeriodRows();
                 }
 
-                if (tableKey === "component" && String(key) === "quantity" && item?._fromApi) {
-                    if (typeof value === "string" || typeof value === "number" || value == null) {
-                        await syncComponentQtyToReplacement(String(id), value);
-                    }
+                if (tableKey === "component" && item?._fromApi) {
+                    await syncComponentQtyToReplacement(String(id), finalRow.quantity);
                 }
 
                 if (item?._fromBoundary && String(id).startsWith("__BOUNDARY_") && finalRow.quantity != null) {
@@ -413,38 +411,11 @@ export function useDataEntryRowMutations({
                     }
                 }
 
-                if (_tableKey === "component" && "quantity" in patch && item?._fromApi) {
-                    const replRow = getRows("componentRepl").find((row) => row._syncedSourceId === id);
-                    if (replRow?._fromApi) {
-                        try {
-                            const replDraft = { ...replRow, quantity: patch.quantity };
-                            const replPatch = await computeEmissionsForRow("componentRepl", replDraft);
-                            const finalReplRow = { ...replDraft, ...(replPatch || {}) };
-                            const raw = finalReplRow.total_emissions_tco2e ?? finalReplRow.emissions_tco2e;
-                            const replEmissionsNum =
-                                raw === "-" || raw == null || Number.isNaN(Number(raw)) ? null : Number(raw);
-                            if (replRow.id == null) return;
-                            await ActivityDataService.updateRow(String(replRow.id), {
-                                quantity: Number(patch.quantity ?? 0),
-                                emissions_tco2e: replEmissionsNum,
-                                extra_fields: (() => {
-                                    const ef = { ...finalReplRow };
-                                    delete ef._fromApi;
-                                    delete ef.id;
-                                    delete ef.metric_id;
-                                    delete ef.quantity;
-                                    delete ef.unit_id;
-                                    delete ef.emissions_tco2e;
-                                    delete ef.total_emissions_tco2e;
-                                    return ef;
-                                })(),
-                            });
-                            updateRows("componentRepl", (prev) =>
-                                prev.map((row) => (row.id === replRow.id ? finalReplRow : row))
-                            );
-                        } catch (e) {
-                            console.warn("Failed to sync quantity to componentRepl:", e);
-                        }
+                if (_tableKey === "component" && didUpdate && item?._fromApi) {
+                    try {
+                        await syncComponentQtyToReplacement(String(id), finalRow.quantity);
+                    } catch (e) {
+                        console.warn("Failed to refresh synced component replacement rows:", e);
                     }
                 }
             }
@@ -460,11 +431,7 @@ export function useDataEntryRowMutations({
         }
         if (deleteTarget.tableKey === "component") {
             const replRow = getRows("componentRepl").find((row) => row._syncedSourceId === deleteTarget.id);
-            if (replRow?._fromApi) {
-                if (replRow.id == null) throw new Error("The linked replacement row has no saved ID.");
-                await ActivityDataService.deleteRow(String(replRow.id));
-                updateRows("componentRepl", (prev) => prev.filter((row) => row.id !== replRow.id));
-            }
+            if (replRow) updateRows("componentRepl", (prev) => prev.filter((row) => row.id !== replRow.id));
         }
         const electricitySiblings = isElectricityTable(deleteTarget.tableKey)
             ? getRows(deleteTarget.tableKey).filter(
@@ -473,6 +440,9 @@ export function useDataEntryRowMutations({
             : [];
         await ActivityDataService.deleteRow(deleteTarget.id);
         updateRows(deleteTarget.tableKey, (prev) => prev.filter((row) => row.id !== deleteTarget.id));
+        if (deleteTarget.tableKey === "component") {
+            await syncComponentQtyToReplacement(deleteTarget.id, null);
+        }
         setDeleteTarget(null);
         if (electricityUsesPeriodYear && (deleteTarget.tableKey === "electricity" || deleteTarget.tableKey === "recurringG3")) {
             await refreshRecurringPeriodRows();
@@ -490,7 +460,7 @@ export function useDataEntryRowMutations({
                 (updater) => updateRows(deleteTarget.tableKey, updater),
             );
         }
-    }, [deleteTarget, setDeleteTarget, updateRows, getRows, refreshOptionTotals, recalcElectricitySiblings, electricityUsesPeriodYear, refreshRecurringPeriodRows]);
+    }, [deleteTarget, setDeleteTarget, updateRows, getRows, refreshOptionTotals, recalcElectricitySiblings, electricityUsesPeriodYear, refreshRecurringPeriodRows, syncComponentQtyToReplacement]);
 
 
     return { onCellChange, onRowPatch, doDeleteRow };

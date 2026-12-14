@@ -17,6 +17,7 @@ export interface ActivityDataCreate {
     emissions_tco2e?: number | string | null;
     submission_period_id?: string | null;
     project_mitigation_id?: string | null;
+    component_source_record_id?: string | null;
 }
 
 export interface ActivityDataUpdate {

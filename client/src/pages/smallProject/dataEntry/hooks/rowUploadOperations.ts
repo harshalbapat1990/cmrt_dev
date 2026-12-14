@@ -20,7 +20,6 @@ interface Params {
   activeOptionId: string | null;
   activePeriod: ConstructionPeriod | null;
   reportingBoundaries: ReportingBoundary[];
-  getRows: (key: UploadKey) => DataEntryRow[];
   updateRows: RowUpdater;
   setErrorForKey: (key: UploadKey, error: string | null) => void;
   resolveMetricId: (row: DataEntryRow, tableKey: UploadKey) => Promise<string | null>;
@@ -36,7 +35,6 @@ export function createRowUploadOperations({
   activeOptionId,
   activePeriod,
   reportingBoundaries,
-  getRows,
   updateRows,
   setErrorForKey,
   resolveMetricId,
@@ -47,38 +45,13 @@ export function createRowUploadOperations({
 }: Params) {
   const syncComponentUploadToReplacement = async (savedComponents: ActivityDataOut[]) => {
     if (!activeStageInstance || !projectId) return;
-    for (const component of savedComponents) {
-      if (getRows("componentRepl").some((row) => row._syncedSourceId === component.id)) continue;
-      try {
-        const extra = component.extra_fields ?? {};
-        const extraFields = {
-          emissions_category: extra.emissions_category,
-          emissions_category_id: extra.emissions_category_id,
-          emissions_subcategory: extra.emissions_subcategory,
-          emissions_subcategory_id: extra.emissions_subcategory_id,
-          emissions_source_name: extra.emissions_source_name,
-          emissions_source: extra.emissions_source,
-          quantity: component.quantity ?? null,
-          life: null,
-          _syncedSourceId: component.id,
-          _syncedFromConstruction: true,
-        };
-        const saved = await ActivityDataService.createRow({
-          project_id: projectId,
-          project_stage_instance_id: activeStageInstance.id,
-          project_option_id: activeOptionId ?? null,
-          metric_id: component.metric_id ?? null,
-          quantity: component.quantity ?? 0,
-          unit_id: component.unit_id ?? null,
-          emissions_tco2e: null,
-          ui_table_key: "componentRepl",
-          extra_fields: extraFields,
-        });
-        updateRows("componentRepl", (rows) => [apiRowToUiRow(saved), ...rows]);
-      } catch (error) {
-        console.warn("Failed to sync uploaded component → replacement", component.id, error);
-      }
-    }
+    void savedComponents;
+    const latest = await ActivityDataService.fetchRows(
+      activeStageInstance.id,
+      "componentRepl",
+      activeOptionId ?? undefined,
+    );
+    updateRows("componentRepl", latest.map(apiRowToUiRow));
   };
 
   const enrichRecurringElectricity = (rows: DataEntryRow[], tableKey: UploadKey, activity?: string) => {
@@ -201,6 +174,10 @@ export function createRowUploadOperations({
       updateUploadedRows(rowsToSave);
       const payload: ActivityDataCreate[] = rowsToSave.map((row) => {
         const extraFields: Record<string, unknown> = { ...row };
+        const componentSourceRecordId = tableKey === "component"
+          ? String(row.component_source_record_id ?? "").trim() || null
+          : null;
+        delete extraFields.component_source_record_id;
         delete extraFields._fromApi;
         delete extraFields.id;
         delete extraFields.metric_id;
@@ -218,6 +195,7 @@ export function createRowUploadOperations({
           total_emissions_tco2e: row.total_emissions_tco2e ?? row.emissions_tco2e ?? null,
           ui_table_key: tableKey,
           extra_fields: extraFields,
+          ...(tableKey === "component" ? { component_source_record_id: componentSourceRecordId } : {}),
           ...(["constructionG2", "constructionG3", "electricity", "opEnergyElectricity", "recurringG3"].includes(tableKey) && activePeriod
             ? { submission_period_id: activePeriod.id }
             : {}),
