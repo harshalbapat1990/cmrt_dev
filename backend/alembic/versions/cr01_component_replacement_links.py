@@ -22,7 +22,12 @@ def upgrade() -> None:
     # Duplicate auto-generated children for the same component are collapsed.
     # When their replacement-only values disagree, clear Life and Notes rather
     # than assigning one component's values to another by guesswork.
-    op.execute(
+    # Execute this PostgreSQL procedural block through the driver directly.
+    # Alembic's op.execute() wraps strings in SQLAlchemy text(), which treats
+    # the JSON literal keys/values below (for example `"life":null`) as named
+    # bind parameters. The block has no bind parameters; it is PostgreSQL
+    # PL/pgSQL and must be sent unchanged.
+    op.get_bind().exec_driver_sql(
         """
         DO $$
         DECLARE
@@ -75,7 +80,7 @@ def upgrade() -> None:
         END $$;
         """
     )
-    op.execute(
+    op.get_bind().exec_driver_sql(
         """
         CREATE UNIQUE INDEX uq_activity_data_component_replacement_source
         ON activity_data ((extra_fields->>'_syncedSourceId'))
@@ -87,4 +92,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP INDEX IF EXISTS uq_activity_data_component_replacement_source")
+    op.get_bind().exec_driver_sql(
+        "DROP INDEX IF EXISTS uq_activity_data_component_replacement_source"
+    )
