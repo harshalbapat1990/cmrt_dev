@@ -1,4 +1,8 @@
+import { useEffect, useState } from 'react';
 import { useUser } from '../../context/UserContext';
+import OrganisationAdminContactsService, {
+  type OrganisationAdminContact,
+} from '@/services/OrganisationAdminContacts.service';
 
 const ROLE_LABELS: Record<string, string> = {
   SUPER_ADMIN: 'Super Admin',
@@ -27,6 +31,36 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
 
 export default function UserProfile() {
   const { user, roles } = useUser();
+  const [adminContacts, setAdminContacts] = useState<OrganisationAdminContact[]>([]);
+  const [contactsAvailable, setContactsAvailable] = useState(false);
+  const [contactsError, setContactsError] = useState('');
+
+  useEffect(() => {
+    if (!user?.organisation_id) {
+      setAdminContacts([]);
+      setContactsAvailable(false);
+      setContactsError('');
+      return;
+    }
+
+    let current = true;
+    setContactsAvailable(false);
+    setAdminContacts([]);
+    setContactsError('');
+    OrganisationAdminContactsService.fetchMyOrganisationAdmins()
+      .then((result) => {
+        if (!current) return;
+        setContactsAvailable(result.available);
+        setAdminContacts(result.admins);
+      })
+      .catch(() => {
+        if (current) setContactsError('Could not load organisation admin contacts. Please try again later.');
+      });
+
+    return () => {
+      current = false;
+    };
+  }, [user?.organisation_id]);
 
   // TEMPORARILY HIDDEN at the client's request. Keep this implementation so
   // the self-service Super Admin request flow can be restored when approved.
@@ -124,6 +158,28 @@ export default function UserProfile() {
               </div>
             )}
           </div>
+
+          {user.organisation_id && ((contactsAvailable && adminContacts.length > 0) || contactsError) && (
+            <section className="border-t border-slate-100 px-8 py-6" aria-labelledby="organisation-admin-contacts-title">
+              <h3 id="organisation-admin-contacts-title" className="mb-3 text-sm font-medium text-slate-700">
+                Organisation admin contacts
+              </h3>
+              {contactsError ? (
+                <p role="alert" className="text-sm text-red-700">{contactsError}</p>
+              ) : (
+                <ul className="space-y-3">
+                  {adminContacts.map((admin) => (
+                    <li key={admin.email} className="flex flex-col gap-1">
+                      <span className="text-sm text-slate-800">{admin.display_name}</span>
+                      <a className="text-sm text-primary underline" href={`mailto:${admin.email}`}>
+                        {admin.email}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
         </div>
 
         {/* TEMPORARILY HIDDEN at the client's request; restore with the request flow above.

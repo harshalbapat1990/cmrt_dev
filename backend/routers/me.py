@@ -42,6 +42,16 @@ class MeProfile(BaseModel):
     username: Optional[str] = None
 
 
+class OrganisationAdminContact(BaseModel):
+    display_name: str
+    email: str
+
+
+class OrganisationAdminContactsOut(BaseModel):
+    available: bool
+    admins: List[OrganisationAdminContact] = Field(default_factory=list)
+
+
 class MeStageAccess(BaseModel):
     stage_instance_id: UUID
     stage: str
@@ -94,6 +104,59 @@ async def get_my_profile(
         last_name=row.last_name if row else None,
         username=row.username if row else None,
     )
+
+
+@router.get("/organisation-admins", response_model=OrganisationAdminContactsOut)
+async def get_my_organisation_admins(
+    principal: Principal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_session),
+):
+    """Return active admin contacts for the caller's own owning organisation."""
+    from models.organizations import Organization
+    from models.roles import Role
+    from models.user_roles import UserRole
+    from models.users import User
+
+    organisation_id = principal.organization_id
+    if organisation_id is None:
+        return OrganisationAdminContactsOut(available=False)
+
+    organisation_result = await db.execute(
+        select(Organization.is_proponent).where(
+            Organization.id == organisation_id,
+            Organization.is_active.is_(True),
+        )
+    )
+    is_owning_organisation = organisation_result.scalar_one_or_none() is True
+    if not is_owning_organisation:
+        return OrganisationAdminContactsOut(available=False)
+
+    result = await db.execute(
+        select(User.first_name, User.last_name, User.email)
+        .select_from(User)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(
+            User.id != principal.user_id,
+            UserRole.scope_type == "ORGANISATION",
+            UserRole.scope_id == organisation_id,
+            UserRole.is_active.is_(True),
+            Role.name == ORG_ADMIN,
+            Role.is_active.is_(True),
+            User.is_active.is_(True),
+        )
+        .order_by(func.lower(User.last_name), func.lower(User.first_name), func.lower(User.email))
+    )
+
+    admins = []
+    for row in result.all():
+        display_name = " ".join(
+            part.strip() for part in (row.first_name, row.last_name) if part and part.strip()
+        ) or row.email
+        admins.append(
+            OrganisationAdminContact(display_name=display_name, email=row.email)
+        )
+    return OrganisationAdminContactsOut(available=True, admins=admins)
 
 
 @router.get("/access", response_model=MeAccess)
